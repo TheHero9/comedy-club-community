@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useTheme } from "next-themes";
 import { Check, Moon, Sun } from "lucide-react";
 
@@ -131,6 +132,28 @@ export function SettingsSheet({
           {copy.settings.languageHint}
         </p>
       </section>
+
+      {/* ⚖️ The legal pages, reachable on a phone (the footer is desktop
+          only). Tapping one closes the sheet through onOpenChange. */}
+      <nav
+        aria-label={copy.legal.column}
+        className="mt-5 flex flex-wrap gap-x-4 gap-y-1 text-small"
+      >
+        <Link
+          href="/privacy"
+          onClick={() => onOpenChange(false)}
+          className="text-subtle-foreground underline underline-offset-2 outline-none hover:text-foreground"
+        >
+          {copy.legal.privacy}
+        </Link>
+        <Link
+          href="/terms"
+          onClick={() => onOpenChange(false)}
+          className="text-subtle-foreground underline underline-offset-2 outline-none hover:text-foreground"
+        >
+          {copy.legal.terms}
+        </Link>
+      </nav>
 
       <SheetClose
         render={

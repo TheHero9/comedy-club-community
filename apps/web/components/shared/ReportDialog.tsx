@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { Flag } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -12,9 +13,10 @@ import { DraftNotice } from "@/components/shared/DraftNotice";
 import { draftKey } from "@/lib/drafts";
 import { useDraft } from "@/lib/use-draft";
 import { viewerApi } from "@/lib/auth";
-import { isApiError } from "@/lib/api/client";
+import { api, isApiError } from "@/lib/api/client";
 import type { Report } from "@/lib/api/podcast";
 import { cn } from "@/lib/utils";
+import { reportCategoryLabel } from "@/components/shared/report-categories";
 
 /**
  * Categories that describe the SITE and therefore carry no target. The API
@@ -24,17 +26,34 @@ import { cn } from "@/lib/utils";
 const TARGETLESS = ["bug", "suggestion"] as const;
 const TARGETED = ["wrong_participants", "wrong_info", "not_an_episode", "other"] as const;
 
+/**
+ * ⚖️ Notices about CONTENT (DSA Art. 16, legal audit 2026-12-23, finding 5).
+ * Offered on every form: on an item they point at it, from the footer they need
+ * the link pasted (the API accepts them without a target, the form makes the
+ * link required and puts it first in the text).
+ */
+const NOTICES = ["illegal", "privacy", "harassment"] as const;
+
 type TargetType = "episode" | "comment" | "moment" | "episodetopic" | "rating";
 
 interface Target {
   /** Omit both to file a general report about the site. */
   targetType?: TargetType;
   targetId?: number;
+  /**
+   * Offer "report the account that posted it" (moments and comments only: the
+   * API files it against the author's profile, which has no public id).
+   */
+  authored?: boolean;
 }
 
 interface Props extends Target {
   /** Rendered as a small inline flag rather than a full button. */
   compact?: boolean;
+  /** Icon-only flag for one item in a list (a moment, a comment). */
+  item?: boolean;
+  /** Accessible name of the icon-only flag. */
+  itemLabel?: string;
 }
 
 /**
@@ -52,15 +71,33 @@ interface Props extends Target {
 function ReportForm({
   targetType,
   targetId,
+  authored = false,
   layout,
   onDone,
 }: Target & { layout: "inline" | "sheet"; onDone: () => void }) {
   const copy = useCopy();
+  const { signedIn } = useViewerAuth();
 
   const hasTarget = Boolean(targetType && targetId);
-  const categories = hasTarget ? [...TARGETED, ...TARGETLESS] : [...TARGETLESS];
+  // An authored item (moment, comment) is almost always reported for what it
+  // SAYS, so the notice categories lead there; an episode keeps its catalogue
+  // problems first.
+  const categories = hasTarget
+    ? authored
+      ? [...NOTICES, "other", ...TARGETLESS]
+      : [...TARGETED, ...NOTICES, ...TARGETLESS]
+    : [...TARGETLESS, ...NOTICES];
 
   const [category, setCategory] = useState<string>(categories[0]);
+  const [link, setLink] = useState("");
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  // 🍯 Honeypot: hidden from people, filled by naive bots. The API drops it.
+  const [website, setWebsite] = useState("");
+  const [goodFaith, setGoodFaith] = useState(false);
+  const [aboutAuthor, setAboutAuthor] = useState(false);
+  const isNotice = (NOTICES as readonly string[]).includes(category);
+  const needsLink = isNotice && !hasTarget;
   // 🚨 Kept across a failed send. A report is often the LAST thing a member
   // will bother to write - "the search returns nothing" typed once and thrown
   // away by a 401 is a bug we simply never hear about.
@@ -79,15 +116,7 @@ function ReportForm({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const label = (key: string) =>
-    ({
-      wrong_participants: copy.report.catWrongParticipants,
-      wrong_info: copy.report.catWrongInfo,
-      not_an_episode: copy.report.catNotAnEpisode,
-      bug: copy.report.catBug,
-      suggestion: copy.report.catSuggestion,
-      other: copy.report.catOther,
-    })[key] ?? copy.report.catOther;
+  const label = (key: string) => reportCategoryLabel(copy, key);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -96,19 +125,48 @@ function ReportForm({
       setError(copy.report.detailPlaceholder);
       return;
     }
+    if (needsLink && !link.trim()) {
+      setError(copy.report.linkRequired);
+      return;
+    }
+    if (category === "illegal" && !goodFaith) {
+      setError(copy.report.goodFaithRequired);
+      return;
+    }
+    if (!signedIn && !email.trim()) {
+      setError(copy.report.emailRequired);
+      return;
+    }
 
     // A targetless category detaches the target even on an episode page: the
     // member is telling us the SITE is broken, not this episode.
     const targetless = (TARGETLESS as readonly string[]).includes(category);
-    const body: Record<string, unknown> = { category, reason: reason.trim() };
+    const text = needsLink ? `${link.trim()}\n\n${reason.trim()}` : reason.trim();
+    const body: Record<string, unknown> = {
+      category,
+      reason: text,
+      good_faith: category === "illegal" ? goodFaith : false,
+    };
     if (hasTarget && !targetless) {
       body.target_type = targetType;
       body.target_id = targetId;
+      if (authored && aboutAuthor) body.about_author = true;
     }
 
     setSaving(true);
     try {
-      await viewerApi.post<Report>("/api/reports", body);
+      if (signedIn) {
+        await viewerApi.post<Report>("/api/reports", body);
+      } else {
+        // ⚖️ No account needed (DSA Art. 16): an email to answer, a honeypot
+        // and a per-IP hourly limit on the API instead of a sign-in wall.
+        await api.post<Report>("/api/reports/anonymous", {
+          ...body,
+          reporter_email: email.trim(),
+          reporter_name: name.trim(),
+          website,
+        });
+      }
       draft.clear();
       onDone();
       notify.success(copy.report.sent);
@@ -129,15 +187,21 @@ function ReportForm({
     <form
       onSubmit={submit}
       className={cn(
-        "text-left",
-        inline ? "mt-2 rounded-lg border border-border bg-card p-3" : "mt-4",
+        "relative text-left",
+        // `basis-full`: inside a flex row (a moment, a comment) the open form
+        // takes its own line instead of squeezing beside the item.
+        inline ? "mt-2 w-full basis-full rounded-lg border border-border bg-card p-3" : "mt-4",
       )}
     >
       {inline ? (
         <>
           <p className="text-small font-semibold">{copy.report.title}</p>
-          <p className="mt-1 text-[12px] text-subtle-foreground">{copy.report.intro}</p>
+          <p className="mt-1 text-[12px] text-subtle-foreground">
+            {signedIn ? copy.report.intro : copy.report.introSignedOut}
+          </p>
         </>
+      ) : !signedIn ? (
+        <p className="text-[12px] text-subtle-foreground">{copy.report.introSignedOut}</p>
       ) : null}
 
       {draft.restored ? (
@@ -169,17 +233,97 @@ function ReportForm({
         </select>
       </label>
 
+      {authored && hasTarget && !(TARGETLESS as readonly string[]).includes(category) ? (
+        <label className="mt-2 flex items-start gap-2 text-[12.5px] text-muted-foreground">
+          <input
+            type="checkbox"
+            checked={aboutAuthor}
+            onChange={(event) => setAboutAuthor(event.target.checked)}
+            className="mt-0.5 size-4 shrink-0 accent-primary"
+          />
+          <span>{copy.report.aboutAuthor}</span>
+        </label>
+      ) : null}
+
+      {needsLink ? (
+        <label className="mt-2 flex flex-col gap-1">
+          <span className="text-[12px] text-subtle-foreground">{copy.report.linkLabel}</span>
+          <input
+            type="url"
+            inputMode="url"
+            value={link}
+            onChange={(event) => setLink(event.target.value)}
+            placeholder={copy.report.linkPlaceholder}
+            maxLength={300}
+            className="rounded-pill border border-border bg-background px-3 py-2 text-small"
+          />
+        </label>
+      ) : null}
+
       <label className="mt-2 flex flex-col gap-1">
         <span className="text-[12px] text-subtle-foreground">{copy.report.detailLabel}</span>
         <textarea
           value={reason}
           onChange={(event) => setReason(event.target.value)}
-          placeholder={copy.report.detailPlaceholder}
-          maxLength={280}
-          rows={3}
+          placeholder={
+            category === "illegal" ? copy.report.illegalHint : copy.report.detailPlaceholder
+          }
+          maxLength={isNotice ? 1600 : 280}
+          rows={isNotice ? 5 : 3}
           className="rounded-lg border border-border bg-background px-3 py-2 text-small"
         />
       </label>
+
+      {category === "illegal" ? (
+        <label className="mt-2 flex items-start gap-2 text-[12.5px] text-muted-foreground">
+          <input
+            type="checkbox"
+            checked={goodFaith}
+            onChange={(event) => setGoodFaith(event.target.checked)}
+            className="mt-0.5 size-4 shrink-0 accent-primary"
+          />
+          <span>{copy.report.goodFaith}</span>
+        </label>
+      ) : null}
+
+      {!signedIn ? (
+        <>
+          <label className="mt-2 flex flex-col gap-1">
+            <span className="text-[12px] text-subtle-foreground">{copy.report.emailLabel}</span>
+            <input
+              type="email"
+              autoComplete="email"
+              required
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              maxLength={254}
+              className="rounded-pill border border-border bg-background px-3 py-2 text-small"
+            />
+            <span className="text-[11.5px] text-faint-foreground">{copy.report.emailHint}</span>
+          </label>
+          <label className="mt-2 flex flex-col gap-1">
+            <span className="text-[12px] text-subtle-foreground">{copy.report.nameLabel}</span>
+            <input
+              autoComplete="name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              maxLength={100}
+              className="rounded-pill border border-border bg-background px-3 py-2 text-small"
+            />
+          </label>
+          {/* Honeypot. Off-screen, not display:none (some bots skip those),
+              out of the tab order and hidden from assistive technology. */}
+          <div aria-hidden className="absolute -left-[9999px] h-px w-px overflow-hidden">
+            <input
+              tabIndex={-1}
+              autoComplete="off"
+              name="website"
+              value={website}
+              onChange={(event) => setWebsite(event.target.value)}
+            />
+          </div>
+        </>
+      ) : null}
 
       <div className={cn("flex gap-2", inline ? "mt-2.5" : "mt-4")}>
         <Button
@@ -208,6 +352,13 @@ function ReportForm({
           {error}
         </p>
       ) : null}
+
+      <Link
+        href="/terms#reports"
+        className="mt-2.5 inline-block text-[11.5px] text-faint-foreground underline underline-offset-2 outline-none hover:text-foreground"
+      >
+        {copy.report.rulesLink}
+      </Link>
     </form>
   );
 }
@@ -219,20 +370,40 @@ function ReportForm({
  * - and in the footer, where it is the site-wide entry point that can carry no
  * target at all.
  */
-export function ReportDialog({ targetType, targetId, compact = false }: Props) {
+export function ReportDialog({
+  targetType,
+  targetId,
+  authored = false,
+  compact = false,
+  item = false,
+  itemLabel,
+}: Props) {
   const copy = useCopy();
-  const { signedIn, signIn } = useViewerAuth();
   const [open, setOpen] = useState(false);
 
+  // ⚖️ No sign-in wall any more (legal audit 2026-12-23, finding 5): a person
+  // named in a moment may have no account and must still be able to report.
+  // Signed-out visitors get the email field instead.
   function start() {
-    if (!signedIn) {
-      signIn();
-      return;
-    }
     setOpen(true);
   }
 
   if (!open) {
+    if (item) {
+      // The per-item flag on a moment or a comment: icon only, so a list of
+      // twenty moments does not read as twenty "Report" words.
+      return (
+        <button
+          type="button"
+          onClick={start}
+          aria-label={itemLabel ?? copy.report.itemTrigger}
+          title={itemLabel ?? copy.report.itemTrigger}
+          className="tap-target inline-flex size-7 shrink-0 items-center justify-center rounded-pill text-faint-foreground outline-none hover:text-foreground"
+        >
+          <Flag className="size-3.5" aria-hidden strokeWidth={2.2} />
+        </button>
+      );
+    }
     return compact ? (
       <button
         type="button"
@@ -254,6 +425,7 @@ export function ReportDialog({ targetType, targetId, compact = false }: Props) {
     <ReportForm
       targetType={targetType}
       targetId={targetId}
+      authored={authored}
       layout="inline"
       onDone={() => setOpen(false)}
     />
@@ -281,7 +453,6 @@ export function ReportDialog({ targetType, targetId, compact = false }: Props) {
  */
 export function ReportSheetButton() {
   const copy = useCopy();
-  const { signedIn, signIn } = useViewerAuth();
   const [open, setOpen] = useState(false);
 
   return (
@@ -291,7 +462,7 @@ export function ReportSheetButton() {
         size="icon"
         shape="rounded"
         aria-label={copy.report.trigger}
-        onClick={() => (signedIn ? setOpen(true) : signIn())}
+        onClick={() => setOpen(true)}
         className="tap-target text-muted-foreground"
       >
         <Flag className="size-[17px]" aria-hidden strokeWidth={2.2} />

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Lock } from "lucide-react";
 
 import { PersonAvatar } from "@/components/shared/PersonAvatar";
+import { ReportDialog } from "@/components/shared/ReportDialog";
 import { Button } from "@/components/ui/button";
 import type { Comment } from "@/lib/api/podcast";
 import { useCopy } from "@/components/i18n/LocaleProvider";
@@ -24,21 +25,28 @@ export function CommentCard({ comment }: { comment: Comment }) {
   const copy = useCopy();
   const [revealed, setRevealed] = useState(false);
   const hidden = comment.is_spoiler && !revealed;
+  const authorName = comment.author_name || copy.profile.unnamed;
 
   return (
     <article className="flex gap-3 rounded-xl border border-border bg-card p-3">
-      <PersonAvatar
-        name={comment.author_name}
-        slug={String(comment.author_id)}
-        size="sm"
-        neutral
-      />
+      {/* 🔒 No `author_id` any more (legal audit 2026-12-23, finding 15): the
+          public API stopped exposing account ids, so the avatar colour seeds
+          from the public name instead. */}
+      <PersonAvatar name={authorName} slug={authorName} size="sm" neutral />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[13.5px] font-semibold">{comment.author_name}</span>
+          <span className="text-[13.5px] font-semibold">{authorName}</span>
           <span className="font-mono text-[11px] text-subtle-foreground">
             {relativeDay(comment.created_at.slice(0, 10), new Date())}
           </span>
+          <span aria-hidden className="flex-1" />
+          <ReportDialog
+            item
+            authored
+            targetType="comment"
+            targetId={comment.id}
+            itemLabel={copy.report.reportComment}
+          />
         </div>
 
         {hidden ? (

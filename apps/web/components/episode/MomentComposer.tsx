@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Clock, Plus, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { PublicNameNotice } from "@/components/profile/PublicNameNotice";
 import { notify } from "@/components/ui/toast";
 import { useCopy } from "@/components/i18n/LocaleProvider";
 import { useViewerAuth } from "@/components/auth/ViewerAuthProvider";
@@ -226,6 +227,7 @@ export function MomentComposer({
       <p id="moment-time-hint" className="mt-2 text-[12px] text-subtle-foreground">
         {copy.episode.momentTimeHint}
       </p>
+      <PublicNameNotice className="mt-1" />
 
       {error ? (
         <p role="alert" className="mt-1 text-[12.5px] text-primary-text">

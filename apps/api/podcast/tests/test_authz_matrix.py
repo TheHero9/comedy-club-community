@@ -573,7 +573,9 @@ def test_19_1_a_user_id_in_a_comment_body_is_ignored(client, episode, alice, bob
         **as_bob,
     )
     assert response.status_code == 200
-    assert response.json()["author_id"] == bob.id
+    # `author_id` is no longer published (legal audit 2026-12-23, finding 15),
+    # so the row itself is the proof of who wrote it.
+    assert "author_id" not in response.json()
     assert Comment.objects.get().user_id == bob.id
 
 

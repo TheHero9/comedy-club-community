@@ -1,8 +1,8 @@
 """Give an account full administrative access, in any environment.
 
     python manage.py grant_admin --list
-    python manage.py grant_admin xxjimy9999xx@gmail.com --dry-run
-    python manage.py grant_admin xxjimy9999xx@gmail.com
+    python manage.py grant_admin someone@example.com --dry-run
+    python manage.py grant_admin someone@example.com
     python manage.py grant_admin user_33Kq... --revoke
 
 🔒 Admin access is TWO switches, not one, and granting only one leaves a

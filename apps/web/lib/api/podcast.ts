@@ -40,6 +40,8 @@ export type EpisodeCast = Schema<"EpisodeCastOut">;
 export type Proposal = Schema<"ProposalOut">;
 export type ProposalQueueItem = Schema<"ProposalQueueOut">;
 export type Report = Schema<"ReportOut">;
+export type ModerationDecision = Schema<"ModerationDecisionOut">;
+export type AccountDeleted = Schema<"AccountDeletedOut">;
 export type PersonBrief = Schema<"PersonBriefOut">;
 export type AdminUser = Schema<"UserAdminOut">;
 

@@ -58,3 +58,30 @@ def clean_avatar_url(raw: str | None) -> str:
         raise LinkError("Image URL must include a domain.")
 
     return value
+
+
+#: 🔒 Hosts a MEMBER's own profile picture may come from (legal audit
+#: 2026-12-23, finding 16). Every public avatar is fetched by every visitor's
+#: browser, so an arbitrary host is a beacon that collects their IP addresses.
+#: Clerk serves the sign-in photo from img.clerk.com; Google-hosted pictures
+#: and the YouTube CDN cover the rest. Moderator-curated `Person` pictures are
+#: not limited by this list - see `community._checked_avatar`.
+PROFILE_AVATAR_HOSTS = (
+    "img.clerk.com",
+    "images.clerk.dev",
+    "googleusercontent.com",
+    "ggpht.com",
+    "ytimg.com",
+)
+
+
+def clean_profile_avatar_url(raw: str | None) -> str:
+    """`clean_avatar_url`, plus the host must be one of `PROFILE_AVATAR_HOSTS`
+    (the host itself or a subdomain of it)."""
+    value = clean_avatar_url(raw)
+    if not value:
+        return ""
+    host = (urlsplit(value).hostname or "").lower()
+    if not any(host == allowed or host.endswith(f".{allowed}") for allowed in PROFILE_AVATAR_HOSTS):
+        raise LinkError("Profile pictures can only come from your sign-in account.")
+    return value

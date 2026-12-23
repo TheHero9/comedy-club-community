@@ -36,9 +36,10 @@ from podcast.services import memberships as membership_math
 from podcast.services import scoring
 from podcast.services.display_names import DisplayNameError, clean_display_name
 from podcast.services.handles import HandleError, clean_handle
-from podcast.services.links import LinkError, clean_avatar_url
+from podcast.services.links import LinkError, clean_profile_avatar_url
 
 from .schemas import (
+    AccountDeletedOut,
     AvatarIconOut,
     AvatarSelectionIn,
     EpisodeListOut,
@@ -47,6 +48,7 @@ from .schemas import (
     MembershipOut,
     MeOut,
     MessageOut,
+    ModerationDecisionOut,
     PersonalTagIn,
     PersonalTagOut,
     ProfileIn,
@@ -153,7 +155,7 @@ def update_me(request, payload: ProfileIn):
     # anyone could take. See services/links.py and services/display_names.py.
     if payload.avatar_url is not None:
         try:
-            profile.avatar_url = clean_avatar_url(payload.avatar_url)
+            profile.avatar_url = clean_profile_avatar_url(payload.avatar_url)
         except LinkError as exc:
             raise HttpError(422, str(exc)) from exc
 
@@ -703,6 +705,12 @@ def upload_verification_screenshot(
 
     was_verified = membership.is_verified
 
+    # 🔒 The old proof of payment goes when a new one replaces it (legal audit
+    # 2026-12-23, finding 9: replaced screenshots were never removed).
+    previous = membership.verification_screenshot
+    if previous:
+        previous.delete(save=False)
+
     membership.verification_screenshot = file
     # Re-uploading resets verification: the new evidence has not been reviewed.
     membership.is_verified = False
@@ -739,6 +747,9 @@ def delete_membership(request, membership_id: int):
 
     channel_id, user_id = membership.channel_id, membership.user_id
     was_verified = membership.is_verified
+    # 🔒 Deleting the row never deleted the file it points at.
+    if membership.verification_screenshot:
+        membership.verification_screenshot.delete(save=False)
     membership.delete()
 
     # Losing verification changes the elite score of every episode they rated.
@@ -746,3 +757,47 @@ def delete_membership(request, membership_id: int):
         scoring.recompute_for_membership_change(user_id, channel_id)
 
     return {"detail": "Membership removed"}
+
+
+# ---------------------------------------------------------------------------
+# Your data: export, erasure, moderation decisions (legal audit 2026-12-23)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/me/export", response=dict)
+def export_my_data(request):
+    """🔒 Everything stored about the actor, as JSON (GDPR Art. 15 and 20).
+
+    The web app offers it as a file download from /me. Never takes a user id.
+    """
+    from podcast.services.accounts import export_account
+
+    return export_account(request.auth)
+
+
+@router.delete("/me", response=AccountDeletedOut)
+def delete_my_account(request):
+    """🔒 Delete the actor's account, here and at the sign-in provider (GDPR Art. 17).
+
+    🚨 No undo. The web app asks first. What survives, unlinked, is listed in
+    `podcast/services/accounts.py` and in the privacy policy.
+    """
+    from podcast.services.accounts import delete_account
+
+    result = delete_account(request.auth)
+    return {
+        "detail": "Account deleted",
+        "identity_provider_deleted": result.identity_provider_deleted,
+    }
+
+
+@router.get("/me/moderation", response=list[ModerationDecisionOut])
+def list_my_moderation_decisions(request):
+    """🔒 Restrictions a moderator placed on the actor's content, with reasons.
+
+    DSA Art. 17: the person whose comment was hidden or whose moment or label
+    was removed is told what, why and on what ground. Read on /me.
+    """
+    from podcast.models import ModerationDecision
+
+    return list(ModerationDecision.objects.filter(user=request.auth)[:100])

@@ -6,6 +6,7 @@ import { bgBG } from "@clerk/localizations";
 import { dark } from "@clerk/themes";
 
 import { CLERK_ENABLED, DEV_SIGNED_IN } from "@/lib/auth";
+import { absoluteUrl } from "@/lib/site";
 
 /**
  * The frontend half of the pluggable auth (see docs/03-auth-decisions.md).
@@ -98,7 +99,15 @@ export function ViewerAuthProvider({ children }: { children: ReactNode }) {
     <ClerkProvider
       localization={bgBG}
       // Core 3 renamed `baseTheme` to `theme`. The site is dark-first.
-      appearance={{ theme: dark }}
+      // ⚖️ The legal links in the footer of Clerk's own modal (legal audit
+      // 2026-12-23, finding 1). Absolute URLs: the modal does not route.
+      appearance={{
+        theme: dark,
+        options: {
+          termsPageUrl: absoluteUrl("/terms"),
+          privacyPageUrl: absoluteUrl("/privacy"),
+        },
+      }}
     >
       <ClerkBridge>{children}</ClerkBridge>
     </ClerkProvider>

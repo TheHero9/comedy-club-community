@@ -20,6 +20,13 @@ export async function SiteFooter() {
     { href: "/status", label: copy.nav.status },
   ];
 
+  // ⚖️ Legal audit 2026-12-23, finding 1. On phones (no footer) the same two
+  // links are in the settings sheet and on /me.
+  const LEGAL_LINKS = [
+    { href: "/privacy", label: copy.legal.privacy },
+    { href: "/terms", label: copy.legal.terms },
+  ];
+
   return (
     <footer className="hidden md:block">
       <div className="mx-auto flex max-w-[1216px] items-start gap-10 border-t border-border px-8 pt-[22px] pb-10">
@@ -42,6 +49,10 @@ export async function SiteFooter() {
           <p className="mt-2.5 text-[12.5px] leading-relaxed text-subtle-foreground">
             {copy.nav.footerBlurb}
           </p>
+          {/* Finding 12: never read as the official podcast's own site. */}
+          <p className="mt-2 text-[11.5px] leading-relaxed text-faint-foreground">
+            {copy.legal.unofficial}
+          </p>
           {/* Site-wide report entry point. This is the only one that can carry
               NO target - "the search is broken" points at nothing, and forcing
               a target would mean inventing a row to attach it to. */}
@@ -53,6 +64,7 @@ export async function SiteFooter() {
         <div className="flex gap-9 text-[13px] text-muted-foreground">
           <FooterColumn heading={copy.nav.columnBrowse} links={BROWSE_LINKS} />
           <FooterColumn heading={copy.nav.columnSite} links={SITE_LINKS} />
+          <FooterColumn heading={copy.legal.column} links={LEGAL_LINKS} />
         </div>
       </div>
     </footer>

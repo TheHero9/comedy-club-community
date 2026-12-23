@@ -6,6 +6,7 @@ import { Check, ExternalLink, X } from "lucide-react";
 import Link from "next/link";
 
 import { useCopy } from "@/components/i18n/LocaleProvider";
+import { reportCategoryLabel } from "@/components/shared/report-categories";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { notify } from "@/components/ui/toast";
@@ -79,12 +80,22 @@ export function ReportQueue() {
 function ReportRow({ report, onDone }: { report: Report; onDone: () => void }) {
   const copy = useCopy();
   const [note, setNote] = useState("");
+  // ⚖️ Take-down from the queue (legal audit 2026-12-23, finding 5): removing
+  // the content records a statement of reasons the author sees on /me.
+  const [removeContent, setRemoveContent] = useState(false);
+  const [ground, setGround] = useState<"terms" | "illegal">(
+    report.category === "illegal" ? "illegal" : "terms",
+  );
+  const removable = report.target_type === "comment" || report.target_type === "moment" ||
+    report.target_type === "episodetopic";
 
   const resolve = useMutation({
     mutationFn: (status: "resolved" | "dismissed") =>
       viewerApi.post<Report>(`/api/reports/${report.id}/resolve`, {
         status,
         resolution_note: note,
+        remove_content: status === "resolved" && removable && removeContent,
+        ground,
       }),
     onSuccess: () => {
       notify.success(copy.manage.reportsResolved);
@@ -94,14 +105,7 @@ function ReportRow({ report, onDone }: { report: Report; onDone: () => void }) {
   });
 
   const categoryLabel = (category: string | null | undefined) =>
-    ({
-      wrong_participants: copy.report.catWrongParticipants,
-      wrong_info: copy.report.catWrongInfo,
-      not_an_episode: copy.report.catNotAnEpisode,
-      bug: copy.report.catBug,
-      suggestion: copy.report.catSuggestion,
-      other: copy.report.catOther,
-    })[category ?? ""] ?? copy.report.catOther;
+    reportCategoryLabel(copy, category);
 
   const statusLabel = (status: string) =>
     ({
@@ -132,12 +136,26 @@ function ReportRow({ report, onDone }: { report: Report; onDone: () => void }) {
             {copy.manage.reportsFrom(report.reporter)}
           </span>
         ) : null}
+        {/* Signed-out notices carry an email to answer (moderators only). */}
+        {report.reporter_email ? (
+          <a
+            href={`mailto:${report.reporter_email}`}
+            className="text-[11.5px] text-faint-foreground underline underline-offset-2 outline-none"
+          >
+            {copy.manage.reportsEmail(report.reporter_email)}
+          </a>
+        ) : null}
+        {report.good_faith ? (
+          <span className="text-[11.5px] text-faint-foreground">
+            {copy.manage.reportsGoodFaith}
+          </span>
+        ) : null}
         <span className="font-mono text-[11px] text-faint-foreground tabular">
           {formatDate(report.created_at, copy.common.months)}
         </span>
       </div>
 
-      <p className="mt-1.5 text-small">{report.reason}</p>
+      <p className="mt-1.5 whitespace-pre-line break-words text-small">{report.reason}</p>
 
       {/* 🚨 WHAT was reported, not just its row id. A queue that says
           "comment 41" cannot be acted on without leaving the page to look it
@@ -156,6 +174,36 @@ function ReportRow({ report, onDone }: { report: Report; onDone: () => void }) {
           <ExternalLink className="h-3.5 w-3.5" />
           {copy.manage.reportsOpenTarget}
         </Link>
+      ) : null}
+
+      {pending && removable ? (
+        <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <label className="flex items-center gap-2 text-[12.5px] text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={removeContent}
+              onChange={(event) => setRemoveContent(event.target.checked)}
+              className="size-4 accent-primary"
+            />
+            {copy.manage.reportsRemove}
+          </label>
+          <label className="flex items-center gap-2 text-[12px] text-subtle-foreground">
+            {copy.manage.reportsGroundLabel}
+            <select
+              value={ground}
+              onChange={(event) => setGround(event.target.value === "illegal" ? "illegal" : "terms")}
+              className="rounded-pill border border-border bg-background px-2.5 py-1 text-[12.5px]"
+            >
+              <option value="terms">{copy.manage.groundTerms}</option>
+              <option value="illegal">{copy.manage.groundIllegal}</option>
+            </select>
+          </label>
+          {removeContent ? (
+            <span className="basis-full text-[11.5px] text-faint-foreground">
+              {copy.manage.reportsRemoveHint}
+            </span>
+          ) : null}
+        </div>
       ) : null}
 
       {pending ? (

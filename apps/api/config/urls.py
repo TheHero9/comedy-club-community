@@ -6,7 +6,8 @@ from django.urls import path
 from .api import api
 
 urlpatterns = [
-    path("admin/", admin.site.urls),
+    # Configurable, so production can move it off the guessable `/admin/`.
+    path(settings.DJANGO_ADMIN_PATH, admin.site.urls),
     path("api/", api.urls),
 ]
 

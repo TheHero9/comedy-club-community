@@ -225,6 +225,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reports/anonymous": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Anonymous Report
+         * @description 🔒 A report from someone WITHOUT an account (DSA Art. 16).
+         *
+         *     A comedian, a guest or anyone named in a moment must be able to say "this
+         *     is illegal" or "this is about me" without signing up first. Same rules as
+         *     the signed-in route, plus: an email is required (it is how a moderator
+         *     answers), a honeypot field drops bots, and a separate, low IP rate limit
+         *     keeps the inbox readable.
+         */
+        post: operations["podcast_api_moderation_create_anonymous_report"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/leaderboards/{kind}": {
         parameters: {
             query?: never;
@@ -344,7 +370,14 @@ export interface paths {
         get: operations["podcast_api_me_get_me"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete My Account
+         * @description 🔒 Delete the actor's account, here and at the sign-in provider (GDPR Art. 17).
+         *
+         *     🚨 No undo. The web app asks first. What survives, unlinked, is listed in
+         *     `podcast/services/accounts.py` and in the privacy policy.
+         */
+        delete: operations["podcast_api_me_delete_my_account"];
         options?: never;
         head?: never;
         /** Update Me */
@@ -715,6 +748,51 @@ export interface paths {
          *     returned by any API endpoint - `has_screenshot` is the only thing exposed.
          */
         post: operations["podcast_api_me_upload_verification_screenshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export My Data
+         * @description 🔒 Everything stored about the actor, as JSON (GDPR Art. 15 and 20).
+         *
+         *     The web app offers it as a file download from /me. Never takes a user id.
+         */
+        get: operations["podcast_api_me_export_my_data"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/moderation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List My Moderation Decisions
+         * @description 🔒 Restrictions a moderator placed on the actor's content, with reasons.
+         *
+         *     DSA Art. 17: the person whose comment was hidden or whose moment or label
+         *     was removed is told what, why and on what ground. Read on /me.
+         */
+        get: operations["podcast_api_me_list_my_moderation_decisions"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1294,6 +1372,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/webhooks/clerk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Clerk Webhook */
+        post: operations["podcast_api_webhooks_clerk_webhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1687,6 +1782,103 @@ export interface components {
              */
             episodes: components["schemas"]["EpisodeBriefOut"][];
         };
+        /** ReportOut */
+        ReportOut: {
+            /** Id */
+            id: number;
+            /** Target Type */
+            target_type?: string | null;
+            /** Target Id */
+            target_id?: number | null;
+            /**
+             * Category
+             * @default other
+             */
+            category: string;
+            /** Reason */
+            reason: string;
+            /**
+             * Reporter Email
+             * @default
+             */
+            reporter_email: string;
+            /**
+             * Good Faith
+             * @default false
+             */
+            good_faith: boolean;
+            /** Status */
+            status: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Resolution Note
+             * @default
+             */
+            resolution_note: string;
+            /** Resolved At */
+            resolved_at?: string | null;
+            /**
+             * Target Label
+             * @default
+             */
+            target_label: string;
+            /** Target Youtube Id */
+            target_youtube_id?: string | null;
+            /** Reporter */
+            reporter?: string | null;
+            /** Resolved By */
+            resolved_by?: string | null;
+        };
+        /**
+         * AnonymousReportIn
+         * @description A report from someone without an account (DSA Art. 16).
+         *
+         *     🔒 The email is REQUIRED: it is how a moderator answers, and an anonymous
+         *     channel with no way back is a spam inbox. `website` is a honeypot: a field
+         *     no human sees, so anything in it is a bot and the report is dropped.
+         */
+        AnonymousReportIn: {
+            /**
+             * Target Type
+             * @description episode | comment | moment | episodetopic | rating
+             */
+            target_type?: string | null;
+            /** Target Id */
+            target_id?: number | null;
+            /**
+             * About Author
+             * @default false
+             */
+            about_author: boolean;
+            /**
+             * Category
+             * @default other
+             */
+            category: string;
+            /** Reason */
+            reason: string;
+            /**
+             * Good Faith
+             * @default false
+             */
+            good_faith: boolean;
+            /** Reporter Email */
+            reporter_email: string;
+            /**
+             * Reporter Name
+             * @default
+             */
+            reporter_name: string;
+            /**
+             * Website
+             * @default
+             */
+            website: string;
+        };
         /** LeaderboardEntryOut */
         LeaderboardEntryOut: {
             episode: components["schemas"]["EpisodeBriefOut"];
@@ -1938,6 +2130,13 @@ export interface components {
             bio?: string | null;
             /** Avatar Url */
             avatar_url?: string | null;
+        };
+        /** AccountDeletedOut */
+        AccountDeletedOut: {
+            /** Detail */
+            detail: string;
+            /** Identity Provider Deleted */
+            identity_provider_deleted: boolean;
         };
         /**
          * AvatarIconOut
@@ -2224,6 +2423,27 @@ export interface components {
             /** Member Since */
             member_since?: string | null;
         };
+        /**
+         * ModerationDecisionOut
+         * @description A restriction placed on the viewer's own content or account (DSA Art. 17).
+         */
+        ModerationDecisionOut: {
+            /** Id */
+            id: number;
+            /** Action */
+            action: string;
+            /** Ground */
+            ground: string;
+            /** Statement */
+            statement: string;
+            /** Content Excerpt */
+            content_excerpt: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
         /** CommentListOut */
         CommentListOut: {
             /** Items */
@@ -2247,12 +2467,8 @@ export interface components {
             created_at: string;
             /** Edited At */
             edited_at: string | null;
-            /** Author Id */
-            author_id: number;
             /** Author Name */
             author_name: string;
-            /** Author Avatar */
-            author_avatar: string;
         };
         /** CommentIn */
         CommentIn: {
@@ -2504,47 +2720,6 @@ export interface components {
              */
             avatar_url: string;
         };
-        /** ReportOut */
-        ReportOut: {
-            /** Id */
-            id: number;
-            /** Target Type */
-            target_type?: string | null;
-            /** Target Id */
-            target_id?: number | null;
-            /**
-             * Category
-             * @default other
-             */
-            category: string;
-            /** Reason */
-            reason: string;
-            /** Status */
-            status: string;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /**
-             * Resolution Note
-             * @default
-             */
-            resolution_note: string;
-            /** Resolved At */
-            resolved_at?: string | null;
-            /**
-             * Target Label
-             * @default
-             */
-            target_label: string;
-            /** Target Youtube Id */
-            target_youtube_id?: string | null;
-            /** Reporter */
-            reporter?: string | null;
-            /** Resolved By */
-            resolved_by?: string | null;
-        };
         /**
          * ReportIn
          * @description A target is OPTIONAL: "the site is broken" and "here is a suggestion"
@@ -2559,12 +2734,22 @@ export interface components {
             /** Target Id */
             target_id?: number | null;
             /**
+             * About Author
+             * @default false
+             */
+            about_author: boolean;
+            /**
              * Category
              * @default other
              */
             category: string;
             /** Reason */
             reason: string;
+            /**
+             * Good Faith
+             * @default false
+             */
+            good_faith: boolean;
         };
         /** ReportResolveIn */
         ReportResolveIn: {
@@ -2578,6 +2763,17 @@ export interface components {
              * @default
              */
             resolution_note: string;
+            /**
+             * Remove Content
+             * @default false
+             */
+            remove_content: boolean;
+            /**
+             * Ground
+             * @description illegal | terms
+             * @default terms
+             */
+            ground: string;
         };
         /**
          * UserAdminOut
@@ -2620,6 +2816,23 @@ export interface components {
              * @description member | moderator | admin
              */
             role: string;
+        };
+        /**
+         * SuspendIn
+         * @description Why an account is being suspended. Recorded as a statement of reasons.
+         */
+        SuspendIn: {
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+            /**
+             * Ground
+             * @description illegal | terms
+             * @default terms
+             */
+            ground: string;
         };
     };
     responses: never;
@@ -2888,6 +3101,30 @@ export interface operations {
             };
         };
     };
+    podcast_api_moderation_create_anonymous_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnonymousReportIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportOut"];
+                };
+            };
+        };
+    };
     podcast_api_moderation_get_leaderboard: {
         parameters: {
             query?: {
@@ -3014,6 +3251,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MeOut"];
+                };
+            };
+        };
+    };
+    podcast_api_me_delete_my_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountDeletedOut"];
                 };
             };
         };
@@ -3555,6 +3812,48 @@ export interface operations {
             };
         };
     };
+    podcast_api_me_export_my_data: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    podcast_api_me_list_my_moderation_decisions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModerationDecisionOut"][];
+                };
+            };
+        };
+    };
     podcast_api_community_list_comments: {
         parameters: {
             query?: {
@@ -3608,7 +3907,10 @@ export interface operations {
     };
     podcast_api_community_delete_comment: {
         parameters: {
-            query?: never;
+            query?: {
+                reason?: string;
+                ground?: string;
+            };
             header?: never;
             path: {
                 comment_id: number;
@@ -3708,7 +4010,10 @@ export interface operations {
     };
     podcast_api_community_remove_topic: {
         parameters: {
-            query?: never;
+            query?: {
+                reason?: string;
+                ground?: string;
+            };
             header?: never;
             path: {
                 episode_topic_id: number;
@@ -3778,7 +4083,10 @@ export interface operations {
     };
     podcast_api_community_delete_moment: {
         parameters: {
-            query?: never;
+            query?: {
+                reason?: string;
+                ground?: string;
+            };
             header?: never;
             path: {
                 moment_id: number;
@@ -4238,7 +4546,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SuspendIn"] | null;
+            };
+        };
         responses: {
             /** @description OK */
             200: {
@@ -4269,6 +4581,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserAdminOut"];
+                };
+            };
+        };
+    };
+    podcast_api_webhooks_clerk_webhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageOut"];
                 };
             };
         };

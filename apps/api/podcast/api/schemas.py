@@ -461,9 +461,7 @@ class CommentOut(Schema):
     is_spoiler: bool
     created_at: datetime
     edited_at: datetime | None
-    author_id: int
     author_name: str
-    author_avatar: str
 
 
 class CommentListOut(Schema):
@@ -664,8 +662,30 @@ class ReportIn(Schema):
         None, description="episode | comment | moment | episodetopic | rating"
     )
     target_id: int | None = None
+    # 🚨 "Report the person who wrote this", for a moment or a comment. The
+    # report is filed against the author's profile, which has no public id -
+    # so the client names the content and the server resolves the author.
+    about_author: bool = False
     category: str = Field("other", max_length=32)
-    reason: str = Field(..., min_length=1, max_length=280)
+    # 2,000: an illegal-content notice must be able to explain itself (DSA
+    # Art. 16(2)(a)). The UI keeps ordinary reports short on its own.
+    reason: str = Field(..., min_length=1, max_length=2000)
+    # DSA Art. 16(2)(d): "I believe in good faith that this is accurate and
+    # complete". Required for `illegal` notices.
+    good_faith: bool = False
+
+
+class AnonymousReportIn(ReportIn):
+    """A report from someone without an account (DSA Art. 16).
+
+    🔒 The email is REQUIRED: it is how a moderator answers, and an anonymous
+    channel with no way back is a spam inbox. `website` is a honeypot: a field
+    no human sees, so anything in it is a bot and the report is dropped.
+    """
+
+    reporter_email: str = Field(..., min_length=3, max_length=254)
+    reporter_name: str = Field("", max_length=100)
+    website: str = Field("", max_length=200)
 
 
 class ReportOut(Schema):
@@ -674,6 +694,11 @@ class ReportOut(Schema):
     target_id: int | None = None
     category: str = "other"
     reason: str
+    # 🔒 Only on a signed-out notice, and only ever returned to moderators or to
+    # the reporter themselves - it is how a moderator answers someone with no
+    # account.
+    reporter_email: str = ""
+    good_faith: bool = False
     status: str
     created_at: datetime
     resolution_note: str = ""
@@ -692,6 +717,36 @@ class ReportOut(Schema):
 class ReportResolveIn(Schema):
     status: str = Field(..., description="resolved | dismissed")
     resolution_note: str = Field("", max_length=280)
+    # 🚨 "Resolve AND take it down". Hides a comment, removes a moment or a
+    # topic label, and records a statement of reasons for its author (DSA
+    # Art. 17). The resolution note is the statement's facts.
+    remove_content: bool = False
+    ground: str = Field("terms", description="illegal | terms")
+
+
+class SuspendIn(Schema):
+    """Why an account is being suspended. Recorded as a statement of reasons."""
+
+    reason: str = Field("", max_length=1000)
+    ground: str = Field("terms", description="illegal | terms")
+
+
+class ModerationDecisionOut(Schema):
+    """A restriction placed on the viewer's own content or account (DSA Art. 17)."""
+
+    id: int
+    action: str
+    ground: str
+    statement: str
+    content_excerpt: str
+    created_at: datetime
+
+
+class AccountDeletedOut(Schema):
+    detail: str
+    # False when the sign-in account could not be deleted automatically; the
+    # local data is gone regardless, and the owner finishes it by hand.
+    identity_provider_deleted: bool
 
 
 # ---------------------------------------------------------------------------

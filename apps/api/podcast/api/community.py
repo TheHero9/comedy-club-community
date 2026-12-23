@@ -32,6 +32,7 @@ from podcast.models import (
     ParticipantProposal,
     Person,
 )
+from podcast.services import moderation as moderation_service
 from podcast.services import participants as participant_service
 from podcast.services import topics as topic_service
 from podcast.services.indexing import schedule_episode_reindex
@@ -130,14 +131,21 @@ def edit_comment(request, comment_id: int, payload: CommentIn):
 
 
 @router.delete("/comments/{comment_id}", response=MessageOut)
-def delete_comment(request, comment_id: int):
+def delete_comment(
+    request,
+    comment_id: int,
+    reason: str = Query("", max_length=1000),
+    ground: str = Query("terms"),
+):
     comment = get_object_or_404(Comment, id=comment_id)
     require_self_or_moderator(request.auth, comment.user_id)
 
     if is_moderator(request.auth) and comment.user_id != request.auth.id:
         # Moderators hide rather than destroy, so the report trail survives.
-        comment.is_hidden = True
-        comment.save(update_fields=["is_hidden"])
+        # 🚨 And the author is owed a statement of reasons (DSA Art. 17).
+        moderation_service.hide_comment(
+            comment, moderator=request.auth, ground=ground, statement=reason
+        )
         return {"detail": "Comment hidden"}
 
     comment.delete()
@@ -185,10 +193,23 @@ def vote_topic(request, episode_topic_id: int, payload: VoteIn):
 
 
 @router.delete("/episode-topics/{episode_topic_id}", response=MessageOut)
-def remove_topic(request, episode_topic_id: int):
-    episode_topic = get_object_or_404(EpisodeTopic, id=episode_topic_id)
+def remove_topic(
+    request,
+    episode_topic_id: int,
+    reason: str = Query("", max_length=1000),
+    ground: str = Query("terms"),
+):
+    episode_topic = get_object_or_404(
+        EpisodeTopic.objects.select_related("topic", "added_by"), id=episode_topic_id
+    )
     # A label with community votes should be voted down, not unilaterally removed.
     require_self_or_moderator(request.auth, episode_topic.added_by_id or -1)
+    if episode_topic.added_by_id and episode_topic.added_by_id != request.auth.id:
+        # A moderator removing someone else's label owes them the reasons.
+        moderation_service.remove_label(
+            episode_topic, moderator=request.auth, ground=ground, statement=reason
+        )
+        return {"detail": "Topic removed from episode"}
     episode_id = episode_topic.episode_id
     episode_topic.delete()
     # The label was indexed text - removing it changes what this episode matches,
@@ -303,9 +324,20 @@ def add_moment(request, youtube_id: str, payload: MomentIn):
 
 
 @router.delete("/moments/{moment_id}", response=MessageOut)
-def delete_moment(request, moment_id: int):
-    moment = get_object_or_404(Moment, id=moment_id)
+def delete_moment(
+    request,
+    moment_id: int,
+    reason: str = Query("", max_length=1000),
+    ground: str = Query("terms"),
+):
+    moment = get_object_or_404(Moment.objects.select_related("user"), id=moment_id)
     require_self_or_moderator(request.auth, moment.user_id or -1)
+    if moment.user_id and moment.user_id != request.auth.id:
+        # A moderator removing someone else's moment owes them the reasons.
+        moderation_service.remove_moment(
+            moment, moderator=request.auth, ground=ground, statement=reason
+        )
+        return {"detail": "Moment deleted"}
     episode_id = moment.episode_id
     moment.delete()
     # Moment labels are indexed text - a deleted (possibly moderated-away) label

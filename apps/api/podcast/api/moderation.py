@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.db.models import Count, F, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -20,22 +22,27 @@ from podcast.models import (
     Comment,
     Episode,
     EpisodeTopic,
+    ModerationDecision,
     Moment,
     Rating,
     Report,
     UserProfile,
 )
+from podcast.services import moderation as moderation_service
 
 from .schemas import (
+    AnonymousReportIn,
     LeaderboardOut,
     MessageOut,
     ReportIn,
     ReportOut,
     ReportResolveIn,
+    SuspendIn,
     UserAdminOut,
     UserRoleIn,
 )
 from .serializers import episode_brief, episode_list_queryset
+from .throttling import AnonymousReportThrottle
 
 router = Router(tags=["moderation"], auth=get_auth())
 public_router = Router(tags=["leaderboards"], auth=None)
@@ -57,6 +64,22 @@ REPORTABLE = {
 # Categories that describe the SITE rather than a row, so they carry no target.
 TARGETLESS_CATEGORIES = {Report.Category.BUG, Report.Category.SUGGESTION}
 
+# ⚖️ Notices about content (DSA Art. 16) may ALSO arrive with no target: a
+# person named in a moment, or an authority, may write from the footer form
+# and paste the link instead of finding the report button on the item. The
+# web form then requires the link and puts it first in the text, which is what
+# Art. 16(2)(b) asks for ("the exact electronic location").
+NOTICE_CATEGORIES = {
+    Report.Category.ILLEGAL,
+    Report.Category.PRIVACY,
+    Report.Category.HARASSMENT,
+}
+
+# 🚨 Content whose AUTHOR can be reported (`about_author`). The report is filed
+# against the author's profile, which has no public id of its own - the client
+# names the moment or comment, and the server finds the person.
+AUTHORED = {"comment", "moment"}
+
 
 # ---------------------------------------------------------------------------
 # Reports
@@ -67,44 +90,118 @@ TARGETLESS_CATEGORIES = {Report.Category.BUG, Report.Category.SUGGESTION}
 def create_report(request, payload: ReportIn):
     """File a report. The target is OPTIONAL - a broken page or a suggestion
     points at nothing, and forcing a target would mean inventing a row."""
+    return _file_report(payload, reporter=request.auth)
+
+
+@public_router.post(
+    "/reports/anonymous",
+    response=ReportOut,
+    throttle=[AnonymousReportThrottle()],
+)
+def create_anonymous_report(request, payload: AnonymousReportIn):
+    """🔒 A report from someone WITHOUT an account (DSA Art. 16).
+
+    A comedian, a guest or anyone named in a moment must be able to say "this
+    is illegal" or "this is about me" without signing up first. Same rules as
+    the signed-in route, plus: an email is required (it is how a moderator
+    answers), a honeypot field drops bots, and a separate, low IP rate limit
+    keeps the inbox readable.
+    """
+    if payload.website.strip():
+        # A field no human can see was filled in: a bot. Refuse without detail.
+        raise HttpError(400, "Report rejected")
+
+    email = payload.reporter_email.strip()
+    try:
+        validate_email(email)
+    except ValidationError as exc:
+        raise HttpError(422, "Enter a valid email address so we can reply") from exc
+
+    return _file_report(
+        payload,
+        reporter=None,
+        reporter_email=email,
+        reporter_name=payload.reporter_name.strip()[:100],
+    )
+
+
+def _file_report(payload: ReportIn, *, reporter, reporter_email: str = "", reporter_name: str = ""):
     category = payload.category if payload.category in Report.Category.values else (
         Report.Category.OTHER
     )
+    reason = payload.reason.strip()
+    if not reason:
+        raise HttpError(422, "Say what is wrong")
+
+    # DSA Art. 16(2)(d). An illegal-content notice carries legal weight (it can
+    # make the site liable once received), so it must come with the statement.
+    if category == Report.Category.ILLEGAL and not payload.good_faith:
+        raise HttpError(
+            422,
+            "Confirm that you believe in good faith that the report is accurate and complete",
+        )
 
     if payload.target_type is None:
         # 🚨 The absence of a target is not an open-ended content type. It is a
         # report ABOUT THE SITE, and only these categories may be filed that
         # way - otherwise "wrong participants" with no episode would be a
         # perfectly valid, perfectly useless row.
-        if category not in TARGETLESS_CATEGORIES:
+        if category not in TARGETLESS_CATEGORIES | NOTICE_CATEGORIES:
             raise HttpError(
                 422,
                 f"A {category!r} report needs something to point at; only "
-                f"{sorted(TARGETLESS_CATEGORIES)} may be filed without a target",
+                f"{sorted(TARGETLESS_CATEGORIES | NOTICE_CATEGORIES)} may be filed "
+                "without a target",
             )
         report = Report.objects.create(
-            reporter=request.auth,
+            reporter=reporter,
+            reporter_email=reporter_email,
+            reporter_name=reporter_name,
             category=category,
-            reason=payload.reason.strip(),
+            reason=reason,
         )
         return _report_out(report)  # no target, so no context to resolve
 
-    model = REPORTABLE.get(payload.target_type.lower())
+    target_type = payload.target_type.lower()
+    model = REPORTABLE.get(target_type)
     if model is None:
         raise HttpError(422, f"Cannot report a {payload.target_type!r}")
     if payload.target_id is None:
         raise HttpError(422, "target_id is required when target_type is given")
 
-    if not model.objects.filter(id=payload.target_id).exists():
+    target_id = payload.target_id
+    if payload.about_author:
+        if target_type not in AUTHORED:
+            raise HttpError(422, "Only the author of a moment or a comment can be reported")
+        row = model.objects.filter(id=target_id).select_related("user__profile").first()
+        if row is None:
+            raise HttpError(404, "Reported item not found")
+        profile = getattr(row.user, "profile", None) if row.user_id else None
+        if profile is None:
+            raise HttpError(404, "That item is no longer linked to an account")
+        model, target_id = UserProfile, profile.id
+    elif not model.objects.filter(id=target_id).exists():
         raise HttpError(404, "Reported item not found")
 
-    report, created = Report.objects.get_or_create(
-        reporter=request.auth,
-        content_type=ContentType.objects.get_for_model(model),
-        object_id=payload.target_id,
-        status=Report.Status.PENDING,
-        defaults={"reason": payload.reason.strip(), "category": category},
-    )
+    lookup = {
+        "content_type": ContentType.objects.get_for_model(model),
+        "object_id": target_id,
+        "status": Report.Status.PENDING,
+    }
+    defaults = {
+        "reason": reason,
+        "category": category,
+        "reporter_name": reporter_name,
+        "good_faith": bool(payload.good_faith),
+    }
+    if reporter is not None:
+        report, created = Report.objects.get_or_create(
+            reporter=reporter, **lookup, defaults=defaults
+        )
+    else:
+        report, created = Report.objects.get_or_create(
+            reporter=None, reporter_email=reporter_email, **lookup, defaults=defaults
+        )
     if not created:
         raise HttpError(409, "You have already reported this item")
 
@@ -147,6 +244,20 @@ def resolve_report(request, report_id: int, payload: ReportResolveIn):
         raise HttpError(422, "Status must be 'resolved' or 'dismissed'")
 
     report = get_object_or_404(Report.objects.select_related("content_type"), id=report_id)
+
+    # 🚨 "Resolve and remove it" takes the content down AND records the
+    # statement of reasons its author reads on /me (DSA Art. 17). Done before
+    # the report is saved, so a refused take-down leaves the report pending.
+    if payload.remove_content:
+        if payload.status != Report.Status.RESOLVED:
+            raise HttpError(422, "Content can only be removed when the report is resolved")
+        moderation_service.take_down_reported(
+            report,
+            moderator=moderator.user,
+            ground=payload.ground,
+            statement=payload.resolution_note,
+        )
+
     report.status = payload.status
     report.resolution_note = payload.resolution_note[:280]
     report.resolved_by = moderator.user
@@ -181,6 +292,8 @@ def _report_out(report: Report, context: dict | None = None) -> dict:
         "target_id": report.object_id,
         "category": report.category,
         "reason": report.reason,
+        "reporter_email": report.reporter_email,
+        "good_faith": report.good_faith,
         "status": report.status,
         "created_at": report.created_at,
         "resolution_note": report.resolution_note,
@@ -226,13 +339,20 @@ def _target_context(reports: list[Report]) -> dict[tuple[int | None, int | None]
 
         # Every reportable model either IS an episode or points at one, so the
         # link a moderator needs is always reachable in a single select_related.
-        related = () if model is Episode else ("episode",)
+        # The one exception is a profile (a report about an author), which
+        # points at no episode at all.
+        related = () if model in (Episode, UserProfile) else ("episode",)
         rows = model.objects.filter(id__in=object_ids)
         if related:
             rows = rows.select_related(*related)
 
         for row in rows:
-            episode = row if model is Episode else getattr(row, "episode", None)
+            if model is Episode:
+                episode = row
+            elif model is UserProfile:
+                episode = None
+            else:
+                episode = getattr(row, "episode", None)
             context[(content_type_id, row.id)] = (
                 _label_for(row, model)[:TARGET_LABEL_CHARS],
                 getattr(episode, "youtube_id", None),
@@ -253,6 +373,8 @@ def _label_for(row, model) -> str:
         return getattr(row.topic, "name", "") if row.topic_id else ""
     if model is Rating:
         return str(row.score)
+    if model is UserProfile:
+        return row.display_name
     return ""
 
 
@@ -437,7 +559,7 @@ def _user_admin_out(user, profile, actor) -> dict:
 
 
 @router.post("/moderation/users/{user_id}/suspend", response=UserAdminOut)
-def suspend_user(request, user_id: int):
+def suspend_user(request, user_id: int, payload: SuspendIn | None = None):
     """🔒 ADMINS ONLY. Stop an account from acting, without destroying anything.
 
     🚨 THIS IS THE ONLY WAY TO STOP A BAD ACTOR, and until 2026-08-16 there was
@@ -470,6 +592,16 @@ def suspend_user(request, user_id: int):
     if user.is_active:
         user.is_active = False
         user.save(update_fields=["is_active"])
+        # 🚨 DSA Art. 17: a suspension owes the person a statement of reasons.
+        # They can no longer sign in to read it, so the row (with their email,
+        # admin only) is in Django Admin and the admin sends it by email.
+        moderation_service.record_decision(
+            user=user,
+            action=ModerationDecision.Action.SUSPEND_ACCOUNT,
+            ground=payload.ground if payload else "terms",
+            statement=payload.reason if payload else "",
+            decided_by=actor.user,
+        )
     return _user_admin_out(user, profile, actor)
 
 

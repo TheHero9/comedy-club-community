@@ -236,6 +236,13 @@ AUTH_PASSWORD_VALIDATORS = [
 # which is for local debugging only and never for a deployed environment.
 API_WRITE_RATE_LIMIT = env_str("API_WRITE_RATE_LIMIT", "60/min")
 
+# 🔒 Where Django Admin is mounted (legal audit 2026-12-23, finding 14). The
+# admin sees every account's personal data behind a password alone, so in
+# production it should live at a path nobody can guess: set
+# DJANGO_ADMIN_PATH to something like "manage-7f3k9q/" on Railway. Default
+# stays "admin/" so local habits and the lockout tests keep working.
+DJANGO_ADMIN_PATH = (env_str("DJANGO_ADMIN_PATH", "admin/").strip().strip("/") or "admin") + "/"
+
 # 🚨 Pluggable auth: "dev" (header-based, LOCAL ONLY) or "clerk" (JWT + JWKS).
 # prod.py refuses to boot with anything but "clerk". See docs/03-auth-decisions.md.
 AUTH_BACKEND = env_str("AUTH_BACKEND", "dev")

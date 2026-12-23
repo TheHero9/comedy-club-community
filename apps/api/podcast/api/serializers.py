@@ -202,15 +202,19 @@ def comment_out(comment) -> dict:
         "is_spoiler": comment.is_spoiler,
         "created_at": comment.created_at,
         "edited_at": comment.edited_at,
-        "author_id": comment.user_id,
         # 🔒 PUBLIC field. `humanize` is what stops a Clerk `sub` being printed
         # under every comment for anyone provisioned from a default session
         # token - a raw identity-provider id, published site-wide.
-        "author_name": humanize(
-            (profile.display_name if profile else ""),
-            comment.user.get_username(),
-        ),
-        "author_avatar": profile.avatar_url if profile else "",
+        #
+        # 🚨 No `get_username()` fallback any more (legal audit 2026-12-23,
+        # finding 4): the Django username used to be the email's local part.
+        # An empty name renders as a neutral placeholder in the UI.
+        #
+        # ⚠️ `author_id` and `author_avatar` are gone too (finding 15). The UI
+        # never rendered the avatar (a Google / Clerk photo URL), and a stable
+        # numeric user id on a public endpoint lets anyone link one person's
+        # comments together for no feature that needs it.
+        "author_name": humanize(profile.display_name if profile else ""),
     }
 
 

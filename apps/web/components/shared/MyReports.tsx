@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 
 import { useCopy } from "@/components/i18n/LocaleProvider";
+import { reportCategoryLabel } from "@/components/shared/report-categories";
 import { useViewerAuth } from "@/components/auth/ViewerAuthProvider";
 import { notify } from "@/components/ui/toast";
 import { viewerApi } from "@/lib/auth";
@@ -70,18 +71,8 @@ export function MyReports() {
       dismissed: copy.report.statusDismissed,
     })[status] ?? copy.report.statusPending;
 
-  // Takes the raw key and falls back internally, so no caller needs a
-  // literal default - `?? "other"` at the call site reads to the copy
-  // scanner as display text, and that guard may not be widened.
   const categoryLabel = (category: string | null | undefined) =>
-    ({
-      wrong_participants: copy.report.catWrongParticipants,
-      wrong_info: copy.report.catWrongInfo,
-      not_an_episode: copy.report.catNotAnEpisode,
-      bug: copy.report.catBug,
-      suggestion: copy.report.catSuggestion,
-      other: copy.report.catOther,
-    })[category ?? ""] ?? copy.report.catOther;
+    reportCategoryLabel(copy, category);
 
   return (
     <section className="mt-8">

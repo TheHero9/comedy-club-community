@@ -293,3 +293,24 @@ def warm_search_indexes() -> dict:
     from podcast.search.warm import warm_indexes
 
     return warm_indexes()
+
+
+# ---------------------------------------------------------------------------
+# YouTube API storage rule (legal audit 2026-12-23, finding 7)
+# ---------------------------------------------------------------------------
+
+
+@shared_task(name="podcast.refresh_youtube_data")
+def refresh_youtube_data() -> str:
+    """Monthly refresh of every stored episode; removes videos gone from YouTube.
+
+    Thin wrapper over the management command, which owns the removal step and
+    its backup. ⚠️ Production runs no beat - the command is run by hand there.
+    """
+    from io import StringIO
+
+    from django.core.management import call_command
+
+    out = StringIO()
+    call_command("refresh_youtube_data", stdout=out)
+    return out.getvalue()

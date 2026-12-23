@@ -19,6 +19,8 @@ import {
 } from "lucide-react";
 
 import { EpisodeRow } from "@/components/episode/EpisodeCard";
+import { AccountData } from "@/components/profile/AccountData";
+import { MyModerationDecisions } from "@/components/profile/MyModerationDecisions";
 import { HelpContact } from "@/components/profile/HelpContact";
 import { InstallAppGuide } from "@/components/profile/InstallAppGuide";
 import { ProfileEditor } from "@/components/profile/ProfileEditor";
@@ -33,6 +35,8 @@ import { useViewerAuth } from "@/components/auth/ViewerAuthProvider";
 import { Button } from "@/components/ui/button";
 import { viewerApi } from "@/lib/auth";
 import { useCopy } from "@/components/i18n/LocaleProvider";
+import { isApiError } from "@/lib/api/client";
+import { CONTACT } from "@/lib/contact";
 
 /**
  * The signed-in user's profile.
@@ -74,12 +78,36 @@ export default function ProfilePage() {
       }),
   });
 
+  // ⚖️ Signed in, yet the API refuses the token: the usual cause is a
+  // suspended account (the auth layer answers 401 for `is_active=False`).
+  // Say so, with the address to contest it (DSA Art. 17 / 20), instead of a
+  // sign-in prompt that cannot work. Worded so an expired session reads fine.
+  const blocked =
+    signedIn &&
+    profile.isError &&
+    isApiError(profile.error) &&
+    (profile.error.status === 401 || profile.error.status === 403);
+
   if (!signedIn || profile.isError) {
     return (
       <Page>
         <PageHeading title={copy.nav.profile} icon={UserRound} />
         <div className="mt-5">
-          <SignedOutNotice />
+          {blocked ? (
+            <section role="status" className="rounded-2xl border border-border bg-card p-4">
+              <h2 className="text-section-label">{copy.profile.blockedTitle}</h2>
+              <p className="mt-1.5 text-small text-subtle-foreground">
+                {copy.profile.blockedBody(CONTACT.email)}
+              </p>
+              {canSignIn ? (
+                <Button variant="outline" size="md" className="mt-3" onClick={signOut}>
+                  {copy.auth.signOut}
+                </Button>
+              ) : null}
+            </section>
+          ) : (
+            <SignedOutNotice />
+          )}
         </div>
         <div className="mt-5">
           <InstallAppGuide />
@@ -331,6 +359,14 @@ export default function ProfilePage() {
           so there is nothing to sign out of. */}
       {/* Closes the reporting loop: what a moderator decided, and why. */}
       <MyReports />
+
+      {/* ⚖️ Statements of reasons about the member's own content (DSA Art. 17). */}
+      <MyModerationDecisions />
+
+      {/* ⚖️ Export and erasure (GDPR Art. 15, 17, 20). */}
+      <div className="mt-8 md:max-w-[620px]">
+        <AccountData />
+      </div>
 
       {canSignIn ? (
         <div className="mt-10 border-t border-border pt-5">

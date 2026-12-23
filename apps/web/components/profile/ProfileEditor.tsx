@@ -101,6 +101,10 @@ export function ProfileEditor({
           maxLength={100}
           className="mt-1.5 h-12 w-full rounded-xl border border-border-2 bg-card px-3.5 text-[15px] text-foreground outline-none focus:border-primary"
         />
+        {/* ⚖️ Said where the name is set (legal audit 2026-12-23, finding 4). */}
+        <span className="mt-1.5 block text-[12px] text-subtle-foreground">
+          {copy.profile.nameHint}
+        </span>
       </label>
 
       <label className="mt-4 block">

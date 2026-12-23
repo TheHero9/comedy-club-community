@@ -144,3 +144,51 @@ def fetch_user(clerk_user_id: str) -> dict | None:
         "username": payload.get("username") or "",
         "email": email,
     }
+
+
+def delete_user(clerk_user_id: str) -> bool:
+    """Delete the Clerk account behind a local one. True when it is gone.
+
+    🚨 Legal audit 2026-12-23, finding 3 (GDPR Art. 17). Deleting the Django
+    row alone left the Clerk account - email, name, Google photo, sessions -
+    alive in the US, and the next sign-in quietly provisioned a fresh profile.
+    `DELETE /api/me` calls this after the local data is gone.
+
+    A 404 counts as success: the account is already gone, which is exactly the
+    state the caller wants (the `user.deleted` webhook path ends up here too).
+
+    🔒 Fails SOFT and never logs the body, same as `fetch_user`: a Clerk outage
+    must not leave the local deletion half done, and the caller reports a False
+    so the owner can finish it in the Clerk dashboard.
+    """
+    secret = getattr(settings, "CLERK_SECRET_KEY", "") or ""
+    if not secret or not clerk_user_id:
+        return False
+
+    url = f"{API_BASE}/users/{urllib.parse.quote(clerk_user_id, safe='')}"
+    request = urllib.request.Request(
+        url,
+        method="DELETE",
+        headers={
+            "Authorization": f"Bearer {secret}",
+            "Accept": "application/json",
+            # Same Cloudflare rule as `fetch_user`: urllib's default UA is banned.
+            "User-Agent": "comedy-club-community/1.0 (+https://comedycommunity.club)",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS):
+            return True
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return True
+        logger.warning(
+            "Clerk user delete failed for %s: HTTP %s%s",
+            clerk_user_id,
+            exc.code,
+            _clerk_error_reason(exc),
+        )
+        return False
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        logger.warning("Clerk user delete failed for %s: %s", clerk_user_id, type(exc).__name__)
+        return False

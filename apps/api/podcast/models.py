@@ -114,6 +114,15 @@ class Episode(models.Model):
     like_count = models.BigIntegerField(null=True, blank=True)
     yt_comment_count = models.BigIntegerField(null=True, blank=True)
 
+    # --- YouTube API Services storage rule (legal audit 2026-12-23, finding 7) -
+    # 🚨 The YouTube API Developer Policies (III.E.4) allow API data to be kept
+    # for at most 30 days before it is refreshed or deleted. `refresh_youtube_data`
+    # re-reads every stored id with `videos.list` and stamps this; a video the API
+    # no longer returns counts a miss, and two misses in a row remove the episode
+    # (deleted or made private on YouTube). See podcast/services/youtube_refresh.py.
+    youtube_checked_at = models.DateTimeField(null=True, blank=True)
+    youtube_missing_count = models.PositiveSmallIntegerField(default=0)
+
     # --- Deviation 4: denormalized scores ------------------------------------
     # A CACHE over Rating, never a source of truth. NULL means "no ratings yet",
     # which is not the same as zero. Recomputed on rating write plus a Celery sweep.
@@ -967,11 +976,30 @@ class Report(models.Model):
         BUG = "bug", "Something is broken"
         SUGGESTION = "suggestion", "Suggestion"
         OTHER = "other", "Other"
+        # 🚨 DSA Art. 16 notice-and-action (legal audit 2026-12-23, finding 5).
+        # Anyone, signed in or not, can say a moment, comment, label or the
+        # person behind one is illegal, exposes someone's private data, or is
+        # harassment. These are the categories a moderator must look at first.
+        ILLEGAL = "illegal", "Illegal content"
+        PRIVACY = "privacy", "Personal data or privacy"
+        HARASSMENT = "harassment", "Harassment or defamation"
 
     reporter = models.ForeignKey(
         User, on_delete=models.SET_NULL, null=True, related_name="reports_made"
     )
-    reason = models.CharField(max_length=280)
+    # 2,000 rather than 280: an illegal-content notice has to be able to carry
+    # "a sufficiently substantiated explanation" (DSA Art. 16(2)(a)).
+    reason = models.CharField(max_length=2000)
+
+    # --- Signed-out notices (DSA Art. 16) ------------------------------------
+    # A comedian, a guest or any third party can report without an account. The
+    # email is how a moderator answers them; it is shown to moderators only and
+    # never on a public page. Empty for signed-in reports - the account has one.
+    reporter_name = models.CharField(max_length=100, blank=True)
+    reporter_email = models.EmailField(blank=True)
+    # "I believe in good faith that this information is accurate and complete"
+    # (DSA Art. 16(2)(d)). Asked on illegal-content notices only.
+    good_faith = models.BooleanField(default=False)
     category = models.CharField(
         max_length=32, choices=Category.choices, default=Category.OTHER, db_index=True
     )
@@ -1004,3 +1032,61 @@ class Report(models.Model):
 
     def __str__(self):
         return f"[{self.get_status_display()}] {self.reason[:60]}"
+
+
+class ModerationDecision(models.Model):
+    """A restriction a moderator placed on someone, and the reasons for it.
+
+    🚨 DSA Art. 17 (legal audit 2026-12-23, finding 5): when a hosting service
+    removes or hides what a user posted, or suspends their account, it owes that
+    user a "statement of reasons" - what was restricted, on what ground, the
+    facts, whether it was automated (never, here) and how to contest it. Until
+    this model existed a hidden comment or a suspension left no trace the
+    affected person could ever read.
+
+    The member reads their own rows on `/me` (`GET /api/me/moderation`). A
+    suspended account cannot sign in, so for a suspension the admin sends the
+    statement by email; the row (with the account's email, admin only) is in
+    Django Admin.
+
+    ⚠️ `content_excerpt` keeps a short copy of what was removed, because the
+    row it pointed at is usually gone - and "your moment was removed" without
+    saying which one is not a statement of anything.
+    """
+
+    class Action(models.TextChoices):
+        HIDE_COMMENT = "hide_comment", "Comment hidden"
+        REMOVE_MOMENT = "remove_moment", "Moment removed"
+        REMOVE_LABEL = "remove_label", "Topic label removed"
+        SUSPEND_ACCOUNT = "suspend_account", "Account suspended"
+
+    class Ground(models.TextChoices):
+        ILLEGAL = "illegal", "Illegal content"
+        TERMS = "terms", "Against the terms of service"
+
+    user = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="moderation_decisions"
+    )
+    action = models.CharField(max_length=32, choices=Action.choices)
+    ground = models.CharField(max_length=16, choices=Ground.choices, default=Ground.TERMS)
+    # The moderator's own words: the facts and circumstances. May be empty, in
+    # which case the page shows the standard text for the action and ground.
+    statement = models.CharField(max_length=1000, blank=True)
+    content_excerpt = models.CharField(max_length=300, blank=True)
+    report = models.ForeignKey(
+        Report, on_delete=models.SET_NULL, null=True, blank=True, related_name="decisions"
+    )
+    decided_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="moderation_decisions_made",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.get_action_display()} ({self.get_ground_display()})"

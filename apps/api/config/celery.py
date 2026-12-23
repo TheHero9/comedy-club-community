@@ -58,6 +58,14 @@ app.conf.beat_schedule = {
         "task": "podcast.warm_search_indexes",
         "schedule": crontab(minute="*/4"),
     },
+    # 🚨 YouTube API Developer Policies III.E.4: stored API data must be
+    # refreshed or deleted within 30 days (legal audit 2026-12-23, finding 7).
+    # ⚠️ Production runs NO beat, so there the owner runs
+    # `manage.py refresh_youtube_data` monthly by hand (see its docstring).
+    "refresh-youtube-data-monthly": {
+        "task": "podcast.refresh_youtube_data",
+        "schedule": crontab(minute=10, hour=4, day_of_month=1),
+    },
 }
 
 

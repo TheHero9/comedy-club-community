@@ -6,6 +6,7 @@ never care which one is active.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 
@@ -59,6 +60,26 @@ def humanize(*candidates: str) -> str:
             continue
         return value[:100]
     return ""
+
+
+def neutral_display_name(external_id: str) -> str:
+    """A public name for someone whose identity provider gave us none.
+
+    🚨 Legal audit 2026-12-23, finding 4. An email + password sign-up in Clerk
+    has no first or last name, and the old fallback made the Django username
+    from the email's local part and then published THAT as the display name:
+    `ivan.petrov@gmail.com` signed up and `ivan.petrov` appeared under every
+    moment they wrote. A name derived from an email is personal data the person
+    never chose to publish.
+
+    So the fallback is a neutral, stable handle derived from the provider id
+    (`member-3f9a1c`), never from anything the person typed. It is not secret
+    and not reversible to an email; it is only there so a moment has an author
+    line. The member can rename themselves on /me, which is what the "shown
+    publicly" notice next to every composer invites them to do.
+    """
+    digest = hashlib.sha256((external_id or "").encode("utf-8")).hexdigest()[:6]
+    return f"member-{digest}"
 
 
 # ---------------------------------------------------------------------------
@@ -121,7 +142,11 @@ def provision_user(
             profile.save(update_fields=changed)
         return profile.user
 
-    base_username = (username or email.split("@")[0] or external_id)[:140]
+    # 🚨 NEVER the email's local part (legal audit 2026-12-23, finding 4). The
+    # Django username is internal, but it used to fall through to the display
+    # name below, which is public. A provider-chosen username or the provider
+    # id itself - nothing derived from an address.
+    base_username = (username or external_id)[:140]
     candidate = base_username
     suffix = 1
     while User.objects.filter(username=candidate).exists():
@@ -134,10 +159,10 @@ def provision_user(
             UserProfile.objects.create(
                 user=user,
                 clerk_user_id=external_id,
-                # `candidate` is the Django username, which IS the external id
-                # when nothing better was supplied - so it is only acceptable
-                # here once humanize has cleared it.
-                display_name=display_name or humanize(candidate),
+                # 🚨 No name from the provider means a neutral generated handle,
+                # never the Django username: that used to be the email's local
+                # part, and this column is printed under every public moment.
+                display_name=display_name or neutral_display_name(external_id),
                 avatar_url=avatar_url,
                 # 🚨 handle stays NULL. It is the YouTube handle, which no
                 # identity provider can tell us; inventing one from the email

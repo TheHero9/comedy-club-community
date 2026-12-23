@@ -4,6 +4,7 @@ import { useViewerAuth } from "@/components/auth/ViewerAuthProvider";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/sheet";
 import { useCopy } from "@/components/i18n/LocaleProvider";
+import { SignInLegalNotice } from "@/components/legal/SignInLegalNotice";
 
 /**
  * 🚨 Signed-out users still see EVERY rating affordance. The button is never
@@ -60,6 +61,7 @@ export function SignInSheet({
       >
         {copy.auth.later}
       </Button>
+      <SignInLegalNotice className="mt-4" />
     </Sheet>
   );
 }

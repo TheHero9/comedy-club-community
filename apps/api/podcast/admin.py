@@ -22,6 +22,7 @@ from .models import (
     EpisodeTopic,
     EpisodeTopicVote,
     Favorite,
+    ModerationDecision,
     Moment,
     ParticipantProposal,
     Person,
@@ -651,10 +652,11 @@ class MomentAdmin(admin.ModelAdmin):
 @admin.register(Report)
 class ReportAdmin(admin.ModelAdmin):
     list_display = (
-        "id", "status", "category", "reason", "target_display", "reporter", "created_at"
+        "id", "status", "category", "reason", "target_display", "reporter",
+        "reporter_email", "created_at",
     )
     list_filter = ("status", "category", "content_type", "created_at")
-    search_fields = ("reason", "resolution_note", "reporter__username")
+    search_fields = ("reason", "resolution_note", "reporter__username", "reporter_email")
     list_select_related = ("reporter", "content_type", "resolved_by")
     raw_id_fields = ("reporter", "resolved_by")
     readonly_fields = ("content_type", "object_id", "target_display", "created_at")
@@ -694,3 +696,25 @@ class ReportAdmin(admin.ModelAdmin):
             apply=_apply_report_status(Report.Status.DISMISSED),
             note_label="Why (shown to the person who reported it)",
         )
+
+
+@admin.register(ModerationDecision)
+class ModerationDecisionAdmin(admin.ModelAdmin):
+    """Statements of reasons (DSA Art. 17) - the log a regulator can ask for.
+
+    🚨 A suspended account cannot sign in to read its statement on /me, so the
+    admin emails it from here: `user_email` is the address to write to. Content
+    decisions are also shown to the member on /me.
+    """
+
+    list_display = ("created_at", "action", "ground", "user", "user_email", "decided_by")
+    list_filter = ("action", "ground", "created_at")
+    search_fields = ("statement", "content_excerpt", "user__username", "user__email")
+    list_select_related = ("user", "decided_by")
+    raw_id_fields = ("user", "decided_by", "report")
+    readonly_fields = ("created_at",)
+    ordering = ("-created_at",)
+
+    @admin.display(description="Email", ordering="user__email")
+    def user_email(self, obj):
+        return obj.user.email if obj.user_id else ""

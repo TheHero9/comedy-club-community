@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { EmptyState } from "@/components/shared/EmptyState";
+import { ReportDialog } from "@/components/shared/ReportDialog";
 import { useCopy } from "@/components/i18n/LocaleProvider";
 import { useViewerAuth } from "@/components/auth/ViewerAuthProvider";
 import { useEpisodeViewer } from "./viewer/EpisodeViewerContext";
@@ -224,13 +225,24 @@ function MomentGroup({
 
       <ul className="mt-1.5 flex flex-col gap-2">
         {shown.map((moment) => (
-          <li key={moment.id} className="flex items-center gap-2">
+          <li key={moment.id} className="flex flex-wrap items-center gap-2">
             <MomentBody moment={moment} youtubeId={youtubeId} />
             <MomentOwnerControls
               momentId={moment.id}
               myMomentIds={myMomentIds}
               onDeleted={onChanged}
             />
+            {/* ⚖️ Per-item report (DSA Art. 16, legal audit 2026-12-23,
+                finding 5). Not on your own moments: you can delete those. */}
+            {myMomentIds.includes(moment.id) ? null : (
+              <ReportDialog
+                item
+                authored
+                targetType="moment"
+                targetId={moment.id}
+                itemLabel={copy.report.reportMoment}
+              />
+            )}
           </li>
         ))}
       </ul>

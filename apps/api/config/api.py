@@ -91,6 +91,9 @@ class HealthOut(Schema):
     )
 
 
+UNREACHABLE = "unreachable"
+
+
 def _check_database() -> DependencyStatus:
     try:
         with connection.cursor() as cursor:
@@ -99,7 +102,10 @@ def _check_database() -> DependencyStatus:
         return DependencyStatus(ok=True)
     except Exception as exc:
         logger.warning("Health check: database unreachable: %s", exc)
-        return DependencyStatus(ok=False, detail=str(exc)[:200])
+        # 🔒 A fixed string, never `str(exc)`: this endpoint is public and a
+        # driver error carries internal hostnames and ports (legal audit
+        # 2026-12-23, finding 18). The full text is in the log line above.
+        return DependencyStatus(ok=False, detail=UNREACHABLE)
 
 
 def _check_redis() -> DependencyStatus:
@@ -111,7 +117,7 @@ def _check_redis() -> DependencyStatus:
         return DependencyStatus(ok=True)
     except Exception as exc:
         logger.warning("Health check: redis unreachable: %s", exc)
-        return DependencyStatus(ok=False, detail=str(exc)[:200])
+        return DependencyStatus(ok=False, detail=UNREACHABLE)
 
 
 @api.get("/health", response=HealthOut, tags=["system"], auth=None)
@@ -142,6 +148,7 @@ def _register_routers() -> None:
     from podcast.api.moderation import router as moderation_router
     from podcast.api.public import router as public_router
     from podcast.api.search import router as search_router
+    from podcast.api.webhooks import router as webhooks_router
 
     api.add_router("", public_router)
     api.add_router("", leaderboard_router)
@@ -149,6 +156,7 @@ def _register_routers() -> None:
     api.add_router("", me_router)
     api.add_router("", community_router)
     api.add_router("", moderation_router)
+    api.add_router("", webhooks_router)
 
 
 _register_routers()

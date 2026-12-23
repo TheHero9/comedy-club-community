@@ -77,3 +77,18 @@ class WriteThrottle(SimpleRateThrottle):
         actor_id = getattr(actor, "pk", None)
         ident = f"user:{actor_id}" if actor_id else f"ip:{self.get_ident(request)}"
         return self.cache_format % {"scope": self.scope, "ident": ident}
+
+
+class AnonymousReportThrottle(WriteThrottle):
+    """🔒 A tighter, separate bucket for signed-out reports (DSA Art. 16).
+
+    Anyone may report without an account, so this endpoint is the one write
+    path with no identity behind it at all. It keeps its own scope, so a flood
+    of fake notices cannot also eat the visitor's general write budget, and a
+    rate low enough that an inbox stays readable.
+    """
+
+    scope = "anon_report"
+
+    def __init__(self, rate: str = "10/hour"):
+        super().__init__(rate=rate)

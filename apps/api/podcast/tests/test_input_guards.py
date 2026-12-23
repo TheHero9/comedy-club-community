@@ -156,7 +156,7 @@ def test_patch_me_still_accepts_an_ordinary_profile(client, alice, as_alice):
         f"{BASE}/me",
         data={
             "display_name": "Иван Петров",
-            "avatar_url": "https://example.com/ivan.png",
+            "avatar_url": "https://img.clerk.com/eyJ0eXBlIjoicHJveHki",
         },
         content_type="application/json",
         **as_alice,
@@ -164,4 +164,37 @@ def test_patch_me_still_accepts_an_ordinary_profile(client, alice, as_alice):
     assert response.status_code == 200, response.content
     body = response.json()
     assert body["display_name"] == "Иван Петров"
-    assert body["avatar_url"] == "https://example.com/ivan.png"
+    assert body["avatar_url"] == "https://img.clerk.com/eyJ0eXBlIjoicHJveHki"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://example.com/ivan.png",
+        # A look-alike that merely ENDS in an allowed name is not a subdomain.
+        "https://evilimg.clerk.com.example.net/a.png",
+        "https://notgoogleusercontent.com/a.png",
+    ],
+)
+def test_patch_me_rejects_an_avatar_from_an_arbitrary_host(client, alice, as_alice, value):
+    """🔒 Legal audit 2026-12-23, finding 16: a profile picture is fetched by
+    every visitor's browser, so an arbitrary host would collect their IPs."""
+    response = client.patch(
+        f"{BASE}/me",
+        data={"avatar_url": value},
+        content_type="application/json",
+        **as_alice,
+    )
+    assert response.status_code == 422, response.content
+
+
+@pytest.mark.django_db
+def test_patch_me_accepts_a_google_hosted_avatar(client, alice, as_alice):
+    response = client.patch(
+        f"{BASE}/me",
+        data={"avatar_url": "https://lh3.googleusercontent.com/a/abc=s96-c"},
+        content_type="application/json",
+        **as_alice,
+    )
+    assert response.status_code == 200, response.content

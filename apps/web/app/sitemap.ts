@@ -75,6 +75,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: absoluteUrl("/episodes"), changeFrequency: "daily", priority: 0.9 },
     { url: absoluteUrl("/channels"), changeFrequency: "weekly", priority: 0.8 },
     { url: absoluteUrl("/leaderboard"), changeFrequency: "daily", priority: 0.7 },
+    { url: absoluteUrl("/privacy"), changeFrequency: "yearly", priority: 0.2 },
+    { url: absoluteUrl("/terms"), changeFrequency: "yearly", priority: 0.2 },
   ];
 
   const [channels, firstPage] = await Promise.all([
