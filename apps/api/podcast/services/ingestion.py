@@ -227,6 +227,21 @@ def upsert_chapters(episode: Episode, chapters: list[dict]) -> int:
     return chapters_created
 
 
+KNOWN_UPLOAD_FIELDS = [
+    "channel",
+    "title",
+    "description",
+    "upload_date",
+    "url",
+    "content_kind",
+    "duration_sec",
+    "view_count",
+    "like_count",
+    "yt_comment_count",
+    "updated_at",
+]
+
+
 @dataclass
 class UploadCandidate:
     """One video the Data API listed on a channel's videos or streams tab."""
@@ -330,6 +345,42 @@ def list_channel_uploads(channel: Channel, *, limit: int | None = 50) -> UploadL
     return listing
 
 
+def _refresh_known(
+    channel: Channel, candidates: list[UploadCandidate], result: IngestionResult
+) -> None:
+    """Bring already-stored uploads up to date in two queries for the whole channel.
+
+    ⚡ One `upsert_episode` per row was ~5 round trips each. A sync runs on the PC
+    against a database in California, so 400 known uploads cost seven minutes
+    before the first new transcript was fetched.
+
+    🚨 Same guards as `upsert_episode`: availability and the thumbnail are not
+    touched (the API cannot see the first and never re-reports the second), and a
+    response without a duration may not overwrite the numbers already stored.
+    """
+    rows = Episode.objects.in_bulk([c.youtube_id for c in candidates], field_name="youtube_id")
+    now = timezone.now()
+    for candidate in candidates:
+        episode = rows.get(candidate.youtube_id)
+        if episode is None:
+            continue
+        info = candidate.details
+        episode.channel = channel
+        episode.title = info["title"] or "(untitled)"
+        episode.description = info["description"] or ""
+        episode.upload_date = _parse_date(info["upload_date"])
+        episode.url = f"https://www.youtube.com/watch?v={candidate.youtube_id}"
+        episode.content_kind = candidate.kind
+        if info["duration_sec"] is not None:
+            episode.duration_sec = info["duration_sec"]
+            episode.view_count = info["view_count"]
+            episode.like_count = info["like_count"]
+            episode.yt_comment_count = info["yt_comment_count"]
+        episode.updated_at = now  # bulk_update skips auto_now
+    Episode.objects.bulk_update(rows.values(), KNOWN_UPLOAD_FIELDS, batch_size=100)
+    result.updated += len(rows)
+
+
 def persist_uploads(
     channel: Channel, candidates: list[UploadCandidate], result: IngestionResult
 ) -> list[Episode]:
@@ -337,14 +388,21 @@ def persist_uploads(
 
     ⚠️ The API never STATES availability (it returns members-only videos but
     nothing in the response says so - measured 2026-08-13). Existing rows keep
-    their stored availability via `upsert_episode`'s absent-means-unknown
-    guards; a brand-new members-only episode lands flagged public until a
+    their stored availability (`_refresh_known`); a brand-new members-only episode lands flagged public until a
     yt-dlp pass states otherwise (`services/new_episodes.enrich_episode`).
     """
     from podcast.ingestion.thumbnails import best_thumbnail_url
 
     created_episodes: list[Episode] = []
-    for candidate in candidates:
+    known = [candidate for candidate in candidates if not candidate.is_new]
+    if known:
+        try:
+            _refresh_known(channel, known, result)
+        except Exception as exc:
+            logger.exception("Sync failed to refresh known uploads of %s", channel.handle)
+            result.errors.append({"youtube_id": f"{len(known)} known", "error": str(exc)})
+
+    for candidate in (c for c in candidates if c.is_new):
         info = candidate.details
         data = {
             "youtube_id": candidate.youtube_id,
@@ -357,12 +415,9 @@ def persist_uploads(
             "view_count": info["view_count"],
             "like_count": info["like_count"],
             "yt_comment_count": info["yt_comment_count"],
-            # availability deliberately absent for existing rows - the API cannot
-            # see it, and upsert_episode keeps the stored value.
+            "availability": Episode.Availability.PUBLIC,
+            "thumbnail_url": best_thumbnail_url(candidate.youtube_id),
         }
-        if candidate.is_new:
-            data["availability"] = Episode.Availability.PUBLIC
-            data["thumbnail_url"] = best_thumbnail_url(candidate.youtube_id)
 
         try:
             episode, created, chapters = upsert_episode(channel, data)

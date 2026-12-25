@@ -85,6 +85,7 @@ export function AppHeader() {
               <Link
                 key={item.href}
                 href={item.href}
+                prefetch={!active}
                 aria-current={active ? "page" : undefined}
                 className={cn(
                   "flex h-9 items-center rounded-[9px] px-3 text-sm font-medium transition-colors duration-120",
@@ -132,6 +133,7 @@ export function AppHeader() {
 
           <Link
             href="/me"
+            prefetch
             aria-label={copy.nav.profile}
             className="tap-target rounded-pill outline-none"
           >

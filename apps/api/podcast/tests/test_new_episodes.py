@@ -25,6 +25,7 @@ from podcast.services.ingestion import (
     IngestionResult,
     backfill_channel,
     list_channel_uploads,
+    persist_uploads,
     sync_channel_via_api,
 )
 from podcast.services.new_episodes import (
@@ -343,3 +344,45 @@ def test_rechecking_still_without_captions_waits_another_round_and_queues_nothin
 
     removal.assert_not_called()
     assert not recheck_queryset().filter(pk=episode.pk).exists()
+
+
+def test_known_uploads_are_refreshed_in_a_fixed_number_of_queries(
+    channel, django_assert_max_num_queries
+):
+    """The database is an ocean away during a sync: no per-episode round trips."""
+    ids = [f"knownVid{i:03d}" for i in range(30)]
+    for vid in ids:
+        Episode.objects.create(channel=channel, youtube_id=vid, title=f"Old {vid}", duration_sec=60)
+    listing = _run(_mock_api(ids), lambda: list_channel_uploads(channel))
+    result = IngestionResult(channel=channel)
+
+    with django_assert_max_num_queries(4):
+        created = persist_uploads(channel, listing.candidates, result)
+
+    assert created == []
+    assert (result.updated, result.created, result.errors) == (30, 0, [])
+    assert set(Episode.objects.values_list("title", flat=True)) == {f"Title {v}" for v in ids}
+    assert set(Episode.objects.values_list("duration_sec", flat=True)) == {3600}
+
+
+def test_refreshing_a_known_upload_keeps_what_the_api_cannot_see(channel):
+    Episode.objects.create(
+        channel=channel,
+        youtube_id=KEPT,
+        title="Old",
+        duration_sec=3935,
+        view_count=500,
+        availability=Episode.Availability.SUBSCRIBER_ONLY,
+        thumbnail_url="https://img.youtube.com/vi/x/hqdefault.jpg",
+    )
+    listing = _run(
+        _mock_api([KEPT], details={KEPT: _details(KEPT, duration=None)}),
+        lambda: list_channel_uploads(channel),
+    )
+    persist_uploads(channel, listing.candidates, IngestionResult(channel=channel))
+
+    row = Episode.objects.get(youtube_id=KEPT)
+    assert row.title == f"Title {KEPT}"
+    assert (row.duration_sec, row.view_count) == (3935, 500)
+    assert row.availability == Episode.Availability.SUBSCRIBER_ONLY
+    assert row.thumbnail_url.endswith("hqdefault.jpg")

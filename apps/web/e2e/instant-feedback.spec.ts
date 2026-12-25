@@ -122,7 +122,7 @@ test("28.2 a new moment is in the list before the server answers, and can be edi
   await page.getByRole("button", { name: copy.episode.momentAdd }).click();
   await page.getByPlaceholder(copy.episode.momentTimePlaceholder).fill("1:05");
   await page.getByPlaceholder(copy.episode.momentWhatPlaceholder).fill(MOMENT.label);
-  await page.getByRole("button", { name: copy.episode.momentSave }).click();
+  await page.getByRole("button", { name: copy.episode.momentSave, exact: true }).click();
 
   await expect(page.getByText(MOMENT.label)).toBeVisible();
   await expect.poll(add.hits).toBe(1);
@@ -156,7 +156,7 @@ test.describe("when the save fails", () => {
     await page.goto(`/e/${await episodeId(page)}`);
     await page.getByRole("button", { name: copy.episode.momentAdd }).click();
     await page.getByPlaceholder(copy.episode.momentWhatPlaceholder).fill(MOMENT.label);
-    await page.getByRole("button", { name: copy.episode.momentSave }).click();
+    await page.getByRole("button", { name: copy.episode.momentSave, exact: true }).click();
     await expect(page.getByText(MOMENT.label)).toBeVisible();
     await expect.poll(write.hits).toBe(1);
 

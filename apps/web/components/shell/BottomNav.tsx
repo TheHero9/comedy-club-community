@@ -44,6 +44,9 @@ export function BottomNav() {
           <Link
             key={item.href}
             href={item.href}
+            // The whole page, ahead of the tap: four small pages everyone moves
+            // between. Without it a tap showed a skeleton for 0.85s.
+            prefetch={!active}
             aria-current={active ? "page" : undefined}
             className="flex min-w-0 flex-1"
           >
