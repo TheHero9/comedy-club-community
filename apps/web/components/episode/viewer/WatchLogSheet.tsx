@@ -101,7 +101,6 @@ export function WatchLogSheet() {
         renderDay={(entry) => {
           const isLogged = logged.has(entry.iso);
           const isFuture = entry.iso > todayIso;
-          const isPending = viewer.pendingDay === entry.iso;
           return (
             <button
               key={entry.iso}
@@ -118,12 +117,6 @@ export function WatchLogSheet() {
               }}
               className={cn(
                 "h-[38px] rounded-[9px] border font-mono text-[12.5px] tabular",
-                // The write is a round trip, so the cell has to say it heard
-                // the tap. Without it the calendar felt dead for ~200ms and
-                // invited a second tap, which used to be a no-op and now would
-                // undo the first.
-                "transition-opacity duration-120",
-                isPending && "opacity-50",
                 isLogged
                   ? "border-transparent bg-band-awesome font-bold text-ink"
                   : isFuture
@@ -160,7 +153,7 @@ export function WatchLogSheet() {
                   {formatDate(event.watched_on, copy.common.months)}
                 </span>
                 <span className="font-mono text-[11px] text-subtle-foreground">
-                  {relativeDay(event.watched_on, today)}
+                  {relativeDay(event.watched_on, today, copy.common.daysAgo)}
                 </span>
                 {/* 🚨 Asks first. This is the destructive control in the
                     logged-viewings list and it is a 26px target sitting right

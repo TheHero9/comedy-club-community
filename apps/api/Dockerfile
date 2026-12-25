@@ -34,4 +34,5 @@ ENV PATH="/app/.venv/bin:$PATH"
 EXPOSE 8000
 
 # Default: the web process. docker-compose overrides this for worker and beat.
-CMD ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3"]
+# Workers and threads live in gunicorn.conf.py, with the measurements behind them.
+CMD ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000"]

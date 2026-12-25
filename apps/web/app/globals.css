@@ -283,6 +283,26 @@
     overflow-wrap: anywhere;
   }
 
+  /* Every tap answers at once. `manipulation` drops the double-tap-zoom wait. */
+  a,
+  button,
+  [role="button"],
+  [role="option"] {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  a:active {
+    opacity: 0.7;
+  }
+
+  /* The card that was tapped dims while its page loads. Its CHILDREN fade, not
+     the link itself: opacity on the link would trap the fixed progress bar in a
+     stacking context underneath the sticky header. */
+  main a:has(> .nav-progress[data-pending]) > :not(.nav-progress) {
+    opacity: 0.55;
+  }
+
   :focus-visible {
     outline: 3px solid var(--gold);
     outline-offset: 2px;
@@ -560,11 +580,8 @@
 --------------------------------------------------------------------------- */
 @keyframes nav-progress {
   0% {
-    opacity: 0;
-    width: 0;
-  }
-  10% {
     opacity: 1;
+    width: 14%;
   }
   100% {
     opacity: 1;
@@ -586,7 +603,7 @@
 }
 
 .nav-progress[data-pending] {
-  animation: nav-progress 2400ms cubic-bezier(0.16, 1, 0.3, 1) 120ms forwards;
+  animation: nav-progress 2400ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {

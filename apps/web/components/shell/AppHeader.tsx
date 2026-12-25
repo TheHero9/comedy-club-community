@@ -10,6 +10,7 @@ import { useViewerAuth } from "@/components/auth/ViewerAuthProvider";
 import { useCopy } from "@/components/i18n/LocaleProvider";
 import { Logo } from "@/components/shell/Logo";
 import { SettingsSheet } from "@/components/shell/SettingsSheet";
+import { NavProgress } from "@/components/shared/NavProgress";
 import { PersonAvatar } from "@/components/shared/PersonAvatar";
 import { ReportSheetButton } from "@/components/shared/ReportDialog";
 import { Button } from "@/components/ui/button";
@@ -93,6 +94,7 @@ export function AppHeader() {
                 )}
               >
                 {item.label}
+                <NavProgress />
               </Link>
             );
           })}
@@ -139,6 +141,7 @@ export function AppHeader() {
               size="sm"
               neutral
             />
+            <NavProgress />
           </Link>
         </div>
       </header>

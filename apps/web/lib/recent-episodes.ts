@@ -14,8 +14,8 @@
  */
 export const RECENT_EPISODES_KEY = "podcast-index.recent-episodes";
 
-/** Stored depth. More than shown, so a mis-tapped fourth is not lost forever. */
-const MAX_RECENT_EPISODES = 8;
+/** Stored depth: one full "latest you watched" row on /episodes. */
+const MAX_RECENT_EPISODES = 12;
 
 /** How many the search overlay renders (owner ask: the three most recent). */
 export const RECENT_EPISODES_SHOWN = 3;
@@ -24,6 +24,8 @@ export interface RecentEpisode {
   youtubeId: string;
   title: string;
   channelName: string;
+  /** Epoch ms. Absent on entries stored before 2026-12-25. */
+  openedAt?: number;
 }
 
 function isRecentEpisode(value: unknown): value is RecentEpisode {
@@ -33,7 +35,8 @@ function isRecentEpisode(value: unknown): value is RecentEpisode {
     typeof item.youtubeId === "string" &&
     item.youtubeId.length > 0 &&
     typeof item.title === "string" &&
-    typeof item.channelName === "string"
+    typeof item.channelName === "string" &&
+    (item.openedAt === undefined || typeof item.openedAt === "number")
   );
 }
 

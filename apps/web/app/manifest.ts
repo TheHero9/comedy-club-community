@@ -16,7 +16,7 @@ export default async function manifest(): Promise<MetadataRoute.Manifest> {
     name: copy.app.name,
     short_name: copy.app.shortName,
     description: copy.app.description,
-    start_url: "/",
+    start_url: "/episodes",
     display: "standalone",
     // Matches --background of the dark theme, same as the viewport themeColor.
     background_color: "#191614",

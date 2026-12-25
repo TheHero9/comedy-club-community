@@ -179,19 +179,7 @@ const en = {
   },
 
   home: {
-    heroLine1: "Every episode.",
-    heroLine2: "Every moment.",
-    heroLine3: "Findable.",
-    subhead: (episodes: number) =>
-      `${episodes} episodes, labelled by the community with topics, moments and ratings.`,
-    topRated: "Top rated",
     seeAll: "see all",
-    newest: "Newest",
-    channels: "Channels",
-    channelMeta: (episodes: number, average: string) =>
-      `${episodes} episodes / ${average} average`,
-    channelMetaNoAverage: (episodes: number) => `${episodes} episodes`,
-    rank: (n: number) => `Rank ${n}`,
   },
 
   search: {
@@ -304,6 +292,8 @@ const en = {
      */
     spokenPartial:
       "Transcript search covers roughly a third of the episodes, so a missing episode is not ruled out.",
+    /** Shown while a slow transcript search is still running. */
+    spokenPending: "Still searching what was said in the episodes...",
     /** Meilisearch is down; saying nothing would read as "never said". */
     spokenUnavailable:
       "Transcript search is unavailable right now. Only title, topic and moment matches are shown.",
@@ -487,6 +477,10 @@ const en = {
     momentSave: "Add",
     momentCancel: "Cancel",
     momentDelete: "Delete",
+    momentDeleteConfirm: "Delete it",
+    momentEdit: "Edit",
+    momentEditSave: "Save",
+    momentEdited: "Moment updated",
     momentAdded: "Moment added",
     momentDeleted: "Moment deleted",
     momentSignedOut: "Sign in to add a moment",
@@ -545,6 +539,8 @@ const en = {
     search: "Search people",
     empty: "Nobody matches.",
     custom: "Not listed? Type a name",
+    customNamed: (name: string) => `Suggest "${name}"`,
+    create: (name: string) => `Add "${name}" as a new person`,
     capped: (n: number) => `Showing the first ${n}. Type above to reach anyone else.`,
   },
 
@@ -740,6 +736,9 @@ const en = {
 
   browse: {
     title: "Episodes",
+    latestTitle: "Latest you watched",
+    latestOpened: (when: string) => `Opened ${when}`,
+    latestWatched: (when: string) => `Watched ${when}`,
     showing: (shown: number, total: number) => `showing ${shown} of ${total}`,
     filters: "Filters",
     filtersWithCount: (n: number) => `Filters ${n}`,
@@ -1047,6 +1046,18 @@ const en = {
     months: MONTHS_EN,
     weekdaysShort: WEEKDAYS_EN,
     prevMonth: "Previous month",
+    daysAgo: (days: number) => {
+      if (days === 0) return "today";
+      if (days === 1) return "yesterday";
+      if (days < 7) return `${days} days ago`;
+      const [count, unit] =
+        days < 30
+          ? [Math.round(days / 7), "week"]
+          : days < 365
+            ? [Math.round(days / 30), "month"]
+            : [Math.round(days / 365), "year"];
+      return count === 1 ? `a ${unit} ago` : `${count} ${unit}s ago`;
+    },
     nextMonth: "Next month",
   },
 };
@@ -1109,19 +1120,7 @@ const bg: Copy = {
   },
 
   home: {
-    heroLine1: "Всеки епизод.",
-    heroLine2: "Всеки момент.",
-    heroLine3: "Намираем.",
-    subhead: (episodes: number) =>
-      `${episodes} епизода, обозначени от общността с теми, моменти и оценки.`,
-    topRated: "Най-високо оценени",
     seeAll: "всички",
-    newest: "Най-нови",
-    channels: "Канали",
-    channelMeta: (episodes: number, average: string) =>
-      `${episodes} епизода / ${average} средно`,
-    channelMetaNoAverage: (episodes: number) => `${episodes} епизода`,
-    rank: (n: number) => `Място ${n}`,
   },
 
   search: {
@@ -1183,6 +1182,7 @@ const bg: Copy = {
     spokenLoadMore: "Още съвпадения в записа",
     spokenPartial:
       "Търсенето в записа покрива около една трета от епизодите, така че липсващ епизод не е изключен.",
+    spokenPending: "Все още търсим в изговореното в епизодите...",
     spokenUnavailable:
       "Търсенето в записа не е достъпно в момента. Показани са само съвпадения по заглавие, тема и момент.",
   },
@@ -1329,6 +1329,10 @@ const bg: Copy = {
     momentSave: "Добави",
     momentCancel: "Откажи",
     momentDelete: "Изтрий",
+    momentDeleteConfirm: "Изтрий го",
+    momentEdit: "Редактирай",
+    momentEditSave: "Запази",
+    momentEdited: "Моментът е обновен",
     momentAdded: "Моментът е добавен",
     momentDeleted: "Моментът е изтрит",
     momentSignedOut: "Влез, за да добавиш момент",
@@ -1381,6 +1385,8 @@ const bg: Copy = {
     search: "Търси хора",
     empty: "Няма съвпадение.",
     custom: "Няма го? Напиши име",
+    customNamed: (name: string) => `Предложи "${name}"`,
+    create: (name: string) => `Добави "${name}" като нов човек`,
     capped: (n: number) =>
       `Показани са първите ${n}. Пиши горе, за да стигнеш до друг.`,
   },
@@ -1577,6 +1583,9 @@ const bg: Copy = {
 
   browse: {
     title: "Епизоди",
+    latestTitle: "Последно гледани",
+    latestOpened: (when: string) => `Отворен ${when}`,
+    latestWatched: (when: string) => `Гледан ${when}`,
     showing: (shown: number, total: number) => `показани ${shown} от ${total}`,
     filters: "Филтри",
     filtersWithCount: (n: number) => `Филтри ${n}`,
@@ -1855,6 +1864,21 @@ const bg: Copy = {
     months: MONTHS_BG,
     weekdaysShort: WEEKDAYS_BG,
     prevMonth: "Предишен месец",
+    daysAgo: (days: number) => {
+      if (days === 0) return "днес";
+      if (days === 1) return "вчера";
+      if (days < 7) return `преди ${days} дни`;
+      if (days < 30) {
+        const weeks = Math.round(days / 7);
+        return weeks === 1 ? "преди седмица" : `преди ${weeks} седмици`;
+      }
+      if (days < 365) {
+        const months = Math.round(days / 30);
+        return months === 1 ? "преди месец" : `преди ${months} месеца`;
+      }
+      const years = Math.round(days / 365);
+      return years === 1 ? "преди година" : `преди ${years} години`;
+    },
     nextMonth: "Следващ месец",
   },
 };

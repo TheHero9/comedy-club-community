@@ -151,7 +151,7 @@ export function ProfileEditor({
           variant="primary"
           size="xl"
           className="flex-1"
-          disabled={saving}
+          pending={saving}
           onClick={save}
         >
           {saving ? copy.rating.saving : copy.profile.save}

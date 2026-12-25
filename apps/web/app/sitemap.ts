@@ -71,8 +71,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // 🚨 `/search` and `/me` are absent on purpose, and `robots.ts` disallows
   // both. `/status` is operational, not content.
   const staticRoutes: MetadataRoute.Sitemap = [
-    { url: absoluteUrl("/"), changeFrequency: "daily", priority: 1 },
-    { url: absoluteUrl("/episodes"), changeFrequency: "daily", priority: 0.9 },
+    // `/` redirects here, and a sitemap lists only pages that answer 200.
+    { url: absoluteUrl("/episodes"), changeFrequency: "daily", priority: 1 },
     { url: absoluteUrl("/channels"), changeFrequency: "weekly", priority: 0.8 },
     { url: absoluteUrl("/leaderboard"), changeFrequency: "daily", priority: 0.7 },
     { url: absoluteUrl("/privacy"), changeFrequency: "yearly", priority: 0.2 },

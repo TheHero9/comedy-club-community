@@ -60,11 +60,6 @@
       "medianMs": 150,
       "why": "THE PAYLOAD PROBLEM. 1044.8 KB today for 1318 episodes, and the grid is 11 seasons x 184 columns = 2024 cells of which over 90% are empty holes. A cell needs an id, a score, a band and a position: ~100 bytes. 1318 real cells x 100 B is ~130 KB, so 200 KB is an achievable ceiling that still demands a 5x cut. It also holds the line for future channels: a channel too big to fit needs a paginated or per-season grid, which is the correct fix rather than a bigger number here."
     },
-    "web:home": {
-      "payloadKb": 150,
-      "medianMs": 200,
-      "why": "87 KB decoded / 11.2 KB gzipped, prerendered and served from the Next full-route cache. 150 KB is room for a hero and a few more cards. The home page is the single most-shared URL on the site and must stay the cheapest."
-    },
     "web:channels": {
       "payloadKb": 240,
       "medianMs": 200,

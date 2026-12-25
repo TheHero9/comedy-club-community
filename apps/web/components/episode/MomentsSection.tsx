@@ -1,21 +1,24 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { Pencil } from "lucide-react";
 
+import { ConfirmIconButton } from "@/components/shared/ConfirmButton";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { ReportDialog } from "@/components/shared/ReportDialog";
 import { useCopy } from "@/components/i18n/LocaleProvider";
-import { useViewerAuth } from "@/components/auth/ViewerAuthProvider";
 import { useEpisodeViewer } from "./viewer/EpisodeViewerContext";
+import { Button } from "@/components/ui/button";
+import { notify } from "@/components/ui/toast";
+import { api, isApiError } from "@/lib/api/client";
 import { viewerApi } from "@/lib/auth";
-import { api } from "@/lib/api/client";
-import type { Moment, ViewerState } from "@/lib/api/podcast";
+import { clearDraft, draftKey } from "@/lib/drafts";
+import type { Moment } from "@/lib/api/podcast";
 import { formatTimestamp, youtubeMomentUrl } from "@/lib/format";
+import { formatTimestampInput, parseTimestamp } from "@/lib/timestamp";
 
-import { MomentComposer, MomentOwnerControls } from "./MomentComposer";
-
-/** Stable reference, so the derived value does not change identity per render. */
-const EMPTY_IDS: number[] = [];
+import { MomentComposer, MomentEditor, type MomentDraft } from "./MomentComposer";
 
 /**
  * How many rows a section shows before it collapses behind "show all".
@@ -35,6 +38,15 @@ interface Props {
   initialMoments: Moment[];
 }
 
+/** The API's own order: by time, notes without one at the end. */
+function inOrder(moments: Moment[]): Moment[] {
+  return [...moments].sort(
+    (a, b) => (a.timestamp_sec ?? Infinity) - (b.timestamp_sec ?? Infinity) || a.id - b.id,
+  );
+}
+
+const secondsOf = (values: MomentDraft) => parseTimestamp(values.time).seconds ?? null;
+
 /**
  * The moments list, owning its own state after first paint.
  *
@@ -46,6 +58,9 @@ interface Props {
  * broken. Re-fetching `no-store` here is the only way the new row appears at
  * the moment it exists.
  *
+ * ⚡ Adding, editing and deleting change the list FIRST and save after; a failure
+ * puts it back. Rows still being saved carry a negative id and no controls.
+ *
  * The server still renders `initialMoments`, so SEO and first paint are
  * unaffected - this only takes over once the member interacts.
  */
@@ -55,55 +70,122 @@ export function MomentsSection({
   initialMoments,
 }: Props) {
   const copy = useCopy();
-  const { signedIn } = useViewerAuth();
-  const { requireIdentity } = useEpisodeViewer();
+  const router = useRouter();
+  const { requireIdentity, myMomentIds, reloadOwnership, claimOwnership } =
+    useEpisodeViewer();
   const [moments, setMoments] = useState<Moment[]>(initialMoments);
-  // 🚨 DERIVED, not reset in an effect. `react-hooks/set-state-in-effect` is
-  // an error in this repo: a synchronous setState inside an effect causes
-  // cascading renders. Signing out simply makes the derived value empty.
-  const [fetchedIds, setMyMomentIds] = useState<number[]>([]);
-  const myMomentIds = signedIn ? fetchedIds : EMPTY_IDS;
+  const writing = useRef(0);
+  const nextTempId = useRef(-1);
 
-  // 🔒 Ownership comes from the authed viewer-state call. The public list is
-  // cached and has no actor, and its `author` is a display name - which two
-  // members can share and either can edit, so it is not an identity.
-  useEffect(() => {
-    if (!signedIn) return;
-    const controller = new AbortController();
-    viewerApi
-      .get<ViewerState>(`/api/episodes/${encodeURIComponent(youtubeId)}/me`, {
-        signal: controller.signal,
-        cache: "no-store",
-      })
-      .then((state) => setMyMomentIds(state.my_moment_ids ?? []))
-      .catch(() => undefined);
-    return () => controller.abort();
-  }, [youtubeId, signedIn]);
-
-  const reload = useCallback(async () => {
+  /**
+   * One write. When the LAST one in flight lands, the list is read back so other
+   * members' rows appear too - never earlier, or the answer would briefly undo
+   * a change that is still on its way.
+   *
+   * 🔒 Ownership comes from the authed viewer-state call. The public list is
+   * cached and has no actor, and its `author` is a display name.
+   */
+  async function write<T>(send: () => Promise<T>): Promise<T> {
+    writing.current += 1;
     try {
-      const fresh = await api.get<Moment[]>(
-        `/api/episodes/${encodeURIComponent(youtubeId)}/moments`,
-        { cache: "no-store" },
-      );
-      setMoments(fresh);
-      if (signedIn) {
-        const state = await viewerApi.get<ViewerState>(
-          `/api/episodes/${encodeURIComponent(youtubeId)}/me`,
-          { cache: "no-store" },
-        );
-        setMyMomentIds(state.my_moment_ids ?? []);
-      }
+      return await send();
+    } finally {
+      writing.current -= 1;
+      if (writing.current === 0) void readBack();
+    }
+  }
+
+  async function readBack() {
+    try {
+      const [fresh] = await Promise.all([
+        api.get<Moment[]>(`/api/episodes/${encodeURIComponent(youtubeId)}/moments`, {
+          cache: "no-store",
+        }),
+        reloadOwnership(),
+      ]);
+      if (writing.current === 0) setMoments(fresh);
+      // Drops the router's remembered copy of this page, so leaving and coming
+      // back shows the change instead of the page from before it.
+      router.refresh();
     } catch {
       // The write already succeeded; a failed refresh must not look like a
       // failed save. The next navigation picks it up.
     }
-  }, [youtubeId, signedIn]);
+  }
+
+  async function add(values: MomentDraft) {
+    const tempId = nextTempId.current--;
+    const optimistic: Moment = {
+      id: tempId,
+      timestamp_sec: secondsOf(values),
+      label: values.label,
+      score: 0,
+      created_at: new Date().toISOString(),
+      author: null,
+      is_mine: true,
+    };
+    setMoments((current) => inOrder([...current, optimistic]));
+    try {
+      const saved = await write(() =>
+        viewerApi.post<Moment>(
+          `/api/episodes/${encodeURIComponent(youtubeId)}/moments`,
+          // The STRING, not our parsed number. The API is the authority.
+          { timestamp: values.time, label: values.label },
+        ),
+      );
+      claimOwnership({ moments: [saved.id] });
+      setMoments((current) =>
+        inOrder([
+          ...current.filter((moment) => moment.id !== tempId && moment.id !== saved.id),
+          saved,
+        ]),
+      );
+      notify.success(copy.episode.momentAdded);
+    } catch (error) {
+      setMoments((current) => current.filter((moment) => moment.id !== tempId));
+      throw error;
+    }
+  }
+
+  async function edit(original: Moment, values: MomentDraft) {
+    const put = (next: Moment) =>
+      setMoments((current) =>
+        inOrder(current.map((moment) => (moment.id === next.id ? next : moment))),
+      );
+    put({ ...original, timestamp_sec: secondsOf(values), label: values.label });
+    try {
+      put(
+        await write(() =>
+          viewerApi.patch<Moment>(`/api/moments/${original.id}`, {
+            timestamp: values.time,
+            label: values.label,
+          }),
+        ),
+      );
+      notify.success(copy.episode.momentEdited);
+    } catch (error) {
+      put(original);
+      throw error;
+    }
+  }
+
+  async function remove(target: Moment) {
+    setMoments((current) => current.filter((moment) => moment.id !== target.id));
+    try {
+      await write(() => viewerApi.delete(`/api/moments/${target.id}`));
+      notify.success(copy.episode.momentDeleted);
+    } catch (error) {
+      setMoments((current) => inOrder([...current, target]));
+      notify.error(isApiError(error) ? error.userMessage : copy.errors.generic);
+    }
+  }
 
   // 🚨 Split by OWNERSHIP, from `my_moment_ids` - the authed call - and never
   // from `author`, which is a display name two members can share.
-  const mine = moments.filter((moment) => myMomentIds.includes(moment.id));
-  const theirs = moments.filter((moment) => !myMomentIds.includes(moment.id));
+  const isMine = (moment: Moment) => moment.id < 0 || myMomentIds.includes(moment.id);
+  const mine = moments.filter(isMine);
+  const theirs = moments.filter((moment) => !isMine(moment));
+  const group = { youtubeId, durationSec, onEdit: edit, onDelete: remove };
 
   return (
     <>
@@ -126,9 +208,8 @@ export function MomentsSection({
             <MomentGroup
               heading={theirs.length > 0 ? copy.episode.momentsYours : null}
               moments={mine}
-              youtubeId={youtubeId}
-              myMomentIds={myMomentIds}
-              onChanged={reload}
+              owned
+              {...group}
             />
           ) : null}
 
@@ -136,9 +217,7 @@ export function MomentsSection({
             <MomentGroup
               heading={mine.length > 0 ? copy.episode.momentsOthers : null}
               moments={theirs}
-              youtubeId={youtubeId}
-              myMomentIds={myMomentIds}
-              onChanged={reload}
+              {...group}
             />
           ) : null}
         </>
@@ -154,7 +233,7 @@ export function MomentsSection({
         youtubeId={youtubeId}
         durationSec={durationSec}
         onSignInRequired={requireIdentity}
-        onAdded={reload}
+        onAdd={add}
       />
     </>
   );
@@ -201,18 +280,23 @@ function MomentTimeline({
  * The cap is per-group on purpose: yours collapsing because someone else added
  * twenty would hide your own rows behind a control you did not cause.
  */
+interface RowActions {
+  youtubeId: string;
+  durationSec: number | null;
+  /** Rejects when the save failed, so the row can reopen its form. */
+  onEdit: (moment: Moment, values: MomentDraft) => Promise<void>;
+  onDelete: (moment: Moment) => Promise<void>;
+}
+
 function MomentGroup({
   heading,
   moments,
-  youtubeId,
-  myMomentIds,
-  onChanged,
-}: {
+  owned = false,
+  ...actions
+}: RowActions & {
   heading: string | null;
   moments: Moment[];
-  youtubeId: string;
-  myMomentIds: number[];
-  onChanged: () => void | Promise<void>;
+  owned?: boolean;
 }) {
   const copy = useCopy();
   const [expanded, setExpanded] = useState(false);
@@ -225,25 +309,7 @@ function MomentGroup({
 
       <ul className="mt-1.5 flex flex-col gap-2">
         {shown.map((moment) => (
-          <li key={moment.id} className="flex flex-wrap items-center gap-2">
-            <MomentBody moment={moment} youtubeId={youtubeId} />
-            <MomentOwnerControls
-              momentId={moment.id}
-              myMomentIds={myMomentIds}
-              onDeleted={onChanged}
-            />
-            {/* ⚖️ Per-item report (DSA Art. 16, legal audit 2026-12-23,
-                finding 5). Not on your own moments: you can delete those. */}
-            {myMomentIds.includes(moment.id) ? null : (
-              <ReportDialog
-                item
-                authored
-                targetType="moment"
-                targetId={moment.id}
-                itemLabel={copy.report.reportMoment}
-              />
-            )}
-          </li>
+          <MomentRow key={moment.id} moment={moment} owned={owned} {...actions} />
         ))}
       </ul>
 
@@ -259,6 +325,90 @@ function MomentGroup({
         </button>
       ) : null}
     </div>
+  );
+}
+
+function MomentRow({
+  moment,
+  owned,
+  youtubeId,
+  durationSec,
+  onEdit,
+  onDelete,
+}: RowActions & { moment: Moment; owned: boolean }) {
+  const copy = useCopy();
+  const [editing, setEditing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const storageKey = draftKey("moment-edit", String(moment.id));
+
+  if (editing) {
+    return (
+      <li className="flex">
+        <MomentEditor
+          original={{
+            time: moment.timestamp_sec === null ? "" : formatTimestampInput(moment.timestamp_sec),
+            label: moment.label,
+          }}
+          storageKey={storageKey}
+          durationSec={durationSec}
+          serverError={error}
+          onCancel={() => {
+            setEditing(false);
+            setError(null);
+          }}
+          onSubmit={(values) => {
+            setEditing(false);
+            setError(null);
+            onEdit(moment, values)
+              .then(() => clearDraft(storageKey))
+              .catch((caught) => {
+                setError(isApiError(caught) ? caught.userMessage : copy.errors.generic);
+                setEditing(true);
+              });
+          }}
+        />
+      </li>
+    );
+  }
+
+  return (
+    <li className="flex flex-wrap items-center gap-2">
+      <MomentBody moment={moment} youtubeId={youtubeId} />
+      {owned ? (
+        // Still being saved: it has no id yet, so there is nothing to act on.
+        moment.id < 0 ? null : (
+          // 🚨 NO "yours" CHIP. The owner's read was "super useless": these two
+          // controls only ever render on a row you own, so they already say it.
+          <span className="ml-auto flex shrink-0 items-center gap-1">
+            <Button
+              variant="quiet"
+              size="icon"
+              className="size-[34px]"
+              aria-label={copy.episode.momentEdit}
+              onClick={() => setEditing(true)}
+            >
+              <Pencil className="size-3.5" aria-hidden />
+            </Button>
+            {/* Asks first: it sits next to Edit now, and there is no undo. */}
+            <ConfirmIconButton
+              label={copy.episode.momentDelete}
+              confirmLabel={copy.episode.momentDeleteConfirm}
+              onConfirm={() => void onDelete(moment)}
+            />
+          </span>
+        )
+      ) : (
+        // ⚖️ Per-item report (DSA Art. 16, legal audit 2026-12-23, finding 5).
+        // Not on your own moments: you can delete those.
+        <ReportDialog
+          item
+          authored
+          targetType="moment"
+          targetId={moment.id}
+          itemLabel={copy.report.reportMoment}
+        />
+      )}
+    </li>
   );
 }
 

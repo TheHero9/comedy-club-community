@@ -329,7 +329,7 @@ function ReportForm({
         <Button
           type="submit"
           size={inline ? "sm" : "lg"}
-          disabled={saving}
+          pending={saving}
           className={inline ? undefined : "flex-1"}
         >
           {copy.report.submit}

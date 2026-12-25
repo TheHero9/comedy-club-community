@@ -29,7 +29,7 @@ from podcast.ingestion.yt_dlp_backfill import IngestionError, fetch_video_info, 
 from podcast.models import Channel, Episode, Transcript, TranscriptSegment
 from podcast.services.ingestion import upsert_chapters
 from podcast.services.metadata_repair import apply_full_response, degraded_queryset
-from podcast.services.transcripts import fetch_and_store
+from podcast.services.transcripts import fetch_and_store, pending_queryset
 
 logger = logging.getLogger("podcast")
 
@@ -58,15 +58,29 @@ def enrich_queryset(channels: Iterable[Channel] | None = None):
     """Episodes still missing the yt-dlp half: no transcript row at all.
 
     That is every episode created since the last run plus any upload that was
-    too fresh for captions last time. Never-checked rows ONLY - the 90-day
-    re-check of caption-less episodes stays with `backfill_transcripts`, where
-    it is run on purpose. Folded in here it would turn one sync into ~1,400
-    requests the day those records come due.
+    too fresh for captions last time. Never-checked rows ONLY. Episodes that
+    had no captions months ago are `recheck_queryset`, which the command spends a
+    small, capped number of requests on - all of them at once would be ~1,400.
     """
     queryset = Episode.objects.filter(transcript__isnull=True)
     if channels is not None:
         queryset = queryset.filter(channel__in=list(channels))
     return queryset.select_related("channel").order_by("-upload_date", "-id")
+
+
+def recheck_queryset(channels: Iterable[Channel] | None = None):
+    """Episodes recorded as caption-less over TRANSCRIPT_RECHECK_DAYS ago.
+
+    YouTube adds captions to older videos, and nothing scheduled ever looked
+    again: the 2026-08 sweep recorded ~1,380 of these and they all came due in
+    November 2026 unnoticed. Each check stamps `checked_at`, so an episode leaves
+    this list for another 90 days and successive runs walk through the backlog.
+    Newest first, because that is where captions actually are.
+    """
+    queryset = pending_queryset().filter(transcript__isnull=False)
+    if channels is not None:
+        queryset = queryset.filter(channel__in=list(channels))
+    return queryset.select_related("channel")
 
 
 def enrich_episode(episode: Episode, result: EnrichResult) -> str:

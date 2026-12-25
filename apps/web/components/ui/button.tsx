@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Button as ButtonPrimitive } from "@base-ui/react/button";
 import { cva, type VariantProps } from "class-variance-authority";
+import { LoaderCircle } from "lucide-react";
 
 import { NavProgress } from "@/components/shared/NavProgress";
 import { cn } from "@/lib/utils";
@@ -81,14 +82,35 @@ function Button({
   size,
   shape,
   block,
+  pending = false,
+  disabled,
+  children,
   ...props
-}: ButtonPrimitive.Props & ButtonStyleProps) {
+}: ButtonPrimitive.Props &
+  ButtonStyleProps & {
+    /**
+     * The click was heard and the work is running: a spinner, and no second
+     * click. For the few actions that must wait for the server - everything
+     * else updates the screen first and saves behind it.
+     */
+    pending?: boolean;
+  }) {
   return (
     <ButtonPrimitive
       data-slot="button"
-      className={cn(buttonVariants({ variant, size, shape, block }), className)}
+      className={cn(
+        buttonVariants({ variant, size, shape, block }),
+        // Busy is not "unavailable", so it does not fade like a disabled button.
+        pending && "disabled:opacity-100",
+        className,
+      )}
+      disabled={disabled || pending}
+      aria-busy={pending || undefined}
       {...props}
-    />
+    >
+      {pending ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : null}
+      {children}
+    </ButtonPrimitive>
   );
 }
 

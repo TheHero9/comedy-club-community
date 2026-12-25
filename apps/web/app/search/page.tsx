@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { AudioLines, CircleDashed, Tags, Type, type LucideIcon } from "lucide-react";
 import type { Metadata } from "next";
@@ -11,6 +12,7 @@ import { Page } from "@/components/shell/Page";
 import { buttonVariants, LinkButton } from "@/components/ui/button";
 import type { SearchHit, TranscriptHit, TranscriptMatch } from "@/lib/api/podcast";
 import { search, searchTranscripts } from "@/lib/api/podcast";
+import type { Copy } from "@/lib/copy";
 import { getCopy } from "@/lib/locale";
 import {
   API_SEARCH_MAX_LIMIT,
@@ -34,6 +36,12 @@ export async function generateMetadata(): Promise<Metadata> {
 
 /** Search results must never be cached: a stale answer is worse than a slow one. */
 export const dynamic = "force-dynamic";
+
+/**
+ * How long the page waits for the transcript index once the label matches are
+ * in. Production p50 is ~80ms, so an ordinary search never reaches it.
+ */
+const SPOKEN_BUDGET_MS = 700;
 
 /**
  * How many results this render should reach, read off a query parameter.
@@ -179,11 +187,71 @@ export default async function SearchPage({ searchParams }: PageProps<"/search">)
    * degraded search. Meilisearch being down already comes back as
    * `available: false`; this catch covers the rest.
    */
-  const [results, spoken] = await Promise.all([
-    searchUpTo(query, wanted),
-    searchSpokenUpTo(query, spokenWanted).catch(() => null),
-  ]);
+  const spokenPromise = searchSpokenUpTo(query, spokenWanted).catch(() => null);
+  const results = await searchUpTo(query, wanted);
 
+  /**
+   * ⚡ The transcript half gets a short head start, then the page stops waiting.
+   *
+   * The first search for a word nobody searched recently reads the big
+   * transcript index from a cold disk and can take the whole `MEILI_TIMEOUT`
+   * (5 s). Waiting for it held back label matches that were ready long before.
+   * A warm search answers well inside the budget and renders exactly as it
+   * always did, in one piece; a cold one shows the label matches now, says the
+   * rest is still coming, and streams the full view in when it lands.
+   */
+  const early = await Promise.race([
+    spokenPromise.then((spoken) => ({ spoken })),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), SPOKEN_BUDGET_MS)),
+  ]);
+  const view = { copy, query, wanted, spokenWanted, results };
+
+  return (
+    <Page>
+      <SearchTrigger size="md" initialQuery={query} />
+
+      {early ? (
+        <SearchResults {...view} spoken={early.spoken} />
+      ) : (
+        <Suspense fallback={<SearchResults {...view} spoken={null} spokenPending />}>
+          <LateSearchResults {...view} spokenPromise={spokenPromise} />
+        </Suspense>
+      )}
+    </Page>
+  );
+}
+
+interface SearchView {
+  copy: Copy;
+  query: string;
+  wanted: number;
+  spokenWanted: number;
+  results: Awaited<ReturnType<typeof searchUpTo>>;
+}
+
+type SpokenResults = Awaited<ReturnType<typeof searchSpokenUpTo>> | null;
+
+/** The same results, once the transcript half has finally answered. */
+async function LateSearchResults({
+  spokenPromise,
+  ...view
+}: SearchView & { spokenPromise: Promise<SpokenResults> }) {
+  return <SearchResults {...view} spoken={await spokenPromise} />;
+}
+
+/**
+ * 🚨 Synchronous on purpose: it is also the Suspense fallback above, and a
+ * fallback that suspends would hand the wait to `loading.tsx` instead.
+ */
+function SearchResults({
+  copy,
+  query,
+  wanted,
+  spokenWanted,
+  results,
+  spoken,
+  spokenPending = false,
+}: SearchView & { spoken: SpokenResults; spokenPending?: boolean }) {
   /**
    * Passages keyed by episode, so a label match and a spoken match for the same
    * episode land on ONE card instead of two competing ones.
@@ -270,7 +338,8 @@ export default async function SearchPage({ searchParams }: PageProps<"/search">)
    * bug this section was built to fix, where `баница` reported nothing while
    * 173 passages said the word out loud.
    */
-  const nothingAtAll = results.total === 0 && spokenOnly.length === 0;
+  const nothingAtAll =
+    !spokenPending && results.total === 0 && spokenOnly.length === 0;
 
   /** A one-word query cannot have partial matches, so the wording never implies it. */
   const multiWord = queryTokens(query).length >= 2;
@@ -285,9 +354,7 @@ export default async function SearchPage({ searchParams }: PageProps<"/search">)
   };
 
   return (
-    <Page>
-      <SearchTrigger size="md" initialQuery={query} />
-
+    <>
       {nothingAtAll ? (
         <EmptyState
           className="mt-5"
@@ -340,6 +407,11 @@ export default async function SearchPage({ searchParams }: PageProps<"/search">)
                     spoken.totalEpisodes,
                     spoken.totalSegments,
                   )}
+                </p>
+              ) : null}
+              {spokenPending ? (
+                <p role="status" className="text-small text-subtle-foreground">
+                  {copy.search.spokenPending}
                 </p>
               ) : null}
               {transcriptsDown ? (
@@ -516,7 +588,7 @@ export default async function SearchPage({ searchParams }: PageProps<"/search">)
           ) : null}
         </>
       )}
-    </Page>
+    </>
   );
 }
 

@@ -163,14 +163,18 @@ def mark_unavailable(episode: Episode) -> Transcript:
             "checked_at": timezone.now(),
         },
     )
-    transcript.segments.all().delete()
+    deleted, _ = transcript.segments.all().delete()
 
     # A previously STORED transcript may have documents in the segment index
     # (captions can vanish, and --force re-fetches an already-stored episode).
     # Queue their removal once the delete commits; the helper never raises.
-    from podcast.services.indexing import schedule_transcript_removal
+    # Only when there was something to remove: a re-check of an episode that
+    # never had captions would otherwise queue a pointless task every time - and
+    # a sync run from the PC queues it on the LOCAL broker with a production id.
+    if deleted:
+        from podcast.services.indexing import schedule_transcript_removal
 
-    transaction.on_commit(lambda: schedule_transcript_removal(episode.pk))
+        transaction.on_commit(lambda: schedule_transcript_removal(episode.pk))
     return transcript
 
 

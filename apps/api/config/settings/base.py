@@ -73,6 +73,8 @@ MIDDLEWARE = [
     # param or a JSON body is a 500 from psycopg otherwise - see the module
     # docstring for the six endpoints this covers.
     "podcast.middleware.RejectNullBytesMiddleware",
+    # 🔒 Responses to signed-in requests are never stored. See its docstring.
+    "podcast.middleware.PrivateResponsesMiddleware",
     "django.middleware.gzip.GZipMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "corsheaders.middleware.CorsMiddleware",

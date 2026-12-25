@@ -1,6 +1,7 @@
 """🔒 Request-level input guards.
 
-Currently one guard: NUL bytes never reach the database.
+Two guards: NUL bytes never reach the database, and a response to a signed-in
+request is never stored by a browser or a proxy (`PrivateResponsesMiddleware`).
 
 🚨 Why this is middleware and not a per-endpoint check.
 
@@ -133,3 +134,24 @@ class RejectNullBytesMiddleware:
             return None
 
         return "body" if _has_nul(payload) else None
+
+
+class PrivateResponsesMiddleware:
+    """🔒 `Cache-Control: private, no-store` on every response to a request that
+    carried an identity.
+
+    The web client used to ask for this itself with `fetch(..., {cache:
+    "no-store"})`. Chrome skips its CORS preflight cache for such requests, so
+    every signed-in read cost a second round trip (an `OPTIONS`) however recently
+    the same URL had been cleared. Saying it here instead keeps the guarantee and
+    lets `Access-Control-Max-Age` do its job.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        if request.headers.get("Authorization") and not response.has_header("Cache-Control"):
+            response["Cache-Control"] = "private, no-store"
+        return response

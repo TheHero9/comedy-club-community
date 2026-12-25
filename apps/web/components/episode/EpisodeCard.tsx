@@ -1,7 +1,6 @@
 "use client";
 
-import Link from "next/link";
-
+import { IntentLink } from "@/components/shared/IntentLink";
 import { NavProgress } from "@/components/shared/NavProgress";
 
 import { useCopy } from "@/components/i18n/LocaleProvider";
@@ -67,7 +66,7 @@ export function EpisodeCard({
       : copy.episode.ratings(episode.rating_count);
 
   return (
-    <Link
+    <IntentLink
       href={`/e/${episode.youtube_id}`}
       className={cn("group block outline-none", className)}
     >
@@ -111,7 +110,7 @@ export function EpisodeCard({
         {showRatingCount && date ? `${date} / ${ratings}` : date || ratings}
       </p>
       <NavProgress />
-    </Link>
+    </IntentLink>
   );
 }
 
@@ -136,7 +135,7 @@ export function EpisodeRow({
       : copy.episode.ratings(episode.rating_count);
 
   return (
-    <Link
+    <IntentLink
       href={`/e/${episode.youtube_id}`}
       className={cn("flex items-center gap-3 outline-none", className)}
     >
@@ -168,7 +167,7 @@ export function EpisodeRow({
         className="shrink-0"
       />
       <NavProgress />
-    </Link>
+    </IntentLink>
   );
 }
 
@@ -186,7 +185,7 @@ export function EpisodeRailCard({
   reason: string;
 }) {
   return (
-    <Link
+    <IntentLink
       href={`/e/${episode.youtube_id}`}
       className="w-[168px] shrink-0 outline-none"
     >
@@ -208,6 +207,6 @@ export function EpisodeRailCard({
       </p>
       <p className="mt-1 text-[11px] text-subtle-foreground">{reason}</p>
       <NavProgress />
-    </Link>
+    </IntentLink>
   );
 }

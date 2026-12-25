@@ -10,6 +10,9 @@ of touching podcast.search directly, so:
     task that fails raises `Retry` once out of `.delay()` - the `except` in every
     helper below is what keeps that out of the member's request. Never narrow it.
 
+⚡ In a serving process (gunicorn) the task runs on the background queue AFTER the
+transaction commits, so a member never waits for Meilisearch. See background.py.
+
 ⚠️ Never call podcast.search.index_episode() from a view.
 """
 
@@ -18,6 +21,9 @@ from __future__ import annotations
 import logging
 
 from django.conf import settings
+from django.db import transaction
+
+from podcast.services.background import jobs
 
 logger = logging.getLogger("podcast")
 
@@ -33,45 +39,39 @@ def indexing_enabled() -> bool:
     return getattr(settings, "SEARCH_INDEXING_ENABLED", True)
 
 
+def _dispatch(task_name: str, object_id: int) -> None:
+    """Run one indexing task, off the request when there is a queue. Never raises.
+
+    🚨 `on_commit` on the queued path: the thread has its own connection, so before
+    the commit it would read the OLD row and index that.
+    """
+    if not indexing_enabled() or not object_id:
+        return
+    try:
+        if jobs.running:
+            transaction.on_commit(lambda: jobs.submit(task_name, object_id))
+            return
+
+        from podcast import tasks
+
+        getattr(tasks, task_name).delay(object_id)
+    except Exception:
+        # Search freshness is never worth failing a user's write for.
+        # `manage.py reindex` repairs whatever a dropped task missed.
+        logger.warning("Could not queue %s for %s", task_name, object_id, exc_info=True)
+
+
 def schedule_episode_reindex(episode_or_id) -> None:
     """Queue a re-index for one episode. Never raises into the caller."""
-    if not indexing_enabled():
-        return
-
-    episode_id = getattr(episode_or_id, "pk", episode_or_id)
-    if not episode_id:
-        return
-
-    try:
-        from podcast.tasks import reindex_episode
-
-        reindex_episode.delay(episode_id)
-    except Exception:
-        # Search freshness is never worth failing a user's write for. The nightly
-        # rebuild_search_index sweep repairs whatever a dropped task missed.
-        logger.warning("Could not queue reindex for episode %s", episode_id, exc_info=True)
+    _dispatch("reindex_episode", getattr(episode_or_id, "pk", episode_or_id))
 
 
 def schedule_episode_removal(episode_id: int) -> None:
-    if not indexing_enabled():
-        return
-    try:
-        from podcast.tasks import remove_episode_from_index
-
-        remove_episode_from_index.delay(episode_id)
-    except Exception:
-        logger.warning("Could not queue index removal for %s", episode_id, exc_info=True)
+    _dispatch("remove_episode_from_index", episode_id)
 
 
 def schedule_channel_reindex(channel_id: int) -> None:
-    if not indexing_enabled():
-        return
-    try:
-        from podcast.tasks import reindex_channel
-
-        reindex_channel.delay(channel_id)
-    except Exception:
-        logger.warning("Could not queue reindex for channel %s", channel_id, exc_info=True)
+    _dispatch("reindex_channel", channel_id)
 
 
 def schedule_transcript_reindex(episode_id: int) -> None:
@@ -80,22 +80,8 @@ def schedule_transcript_reindex(episode_id: int) -> None:
     Separate from `schedule_episode_reindex` because they write to different
     indexes: storing a transcript changes nothing in the `episodes` document.
     """
-    if not indexing_enabled():
-        return
-    try:
-        from podcast.tasks import reindex_transcript
-
-        reindex_transcript.delay(episode_id)
-    except Exception:
-        logger.warning("Could not queue transcript reindex for %s", episode_id, exc_info=True)
+    _dispatch("reindex_transcript", episode_id)
 
 
 def schedule_transcript_removal(episode_id: int) -> None:
-    if not indexing_enabled():
-        return
-    try:
-        from podcast.tasks import remove_transcript_from_index
-
-        remove_transcript_from_index.delay(episode_id)
-    except Exception:
-        logger.warning("Could not queue transcript removal for %s", episode_id, exc_info=True)
+    _dispatch("remove_transcript_from_index", episode_id)

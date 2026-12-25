@@ -169,7 +169,7 @@ test.describe("hard 404s", () => {
     // would claim role=button on an anchor), so this asserts on what actually
     // matters to a user - a real anchor, with an href, carrying the right
     // accessible name.
-    const home = page.locator('main a[href="/"]');
+    const home = page.locator('main a[href="/episodes"]');
     await expect(home).toBeVisible();
     await expect(home).toHaveAccessibleName(copy.notFound.backHome);
 
@@ -178,7 +178,7 @@ test.describe("hard 404s", () => {
     ).toBeVisible();
 
     await home.click();
-    await page.waitForURL((url) => url.pathname === "/");
+    await page.waitForURL((url) => url.pathname === "/episodes");
 
     expectOnlyIntentional404Noise(consoleCapture, 1);
   });

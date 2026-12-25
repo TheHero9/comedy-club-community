@@ -18,7 +18,9 @@ Per active channel:
 4. Write them (Data API metadata + thumbnail URL), refreshing view and like
    counts on the uploads already in.
 5. yt-dlp, one request per episode, serially: members-only flag, chapters, and
-   the Bulgarian captions as searchable transcript segments.
+   the Bulgarian captions as searchable transcript segments. Then the same for
+   a few older episodes that had no captions 90+ days ago (`--recheck`), because
+   YouTube adds captions late.
 6. Index both Meilisearch indexes, synchronously.
 7. Close on COUNTS: no degraded rows, no excluded video back, both indexes equal
    to Postgres. A failed check exits non-zero.
@@ -105,6 +107,14 @@ class Command(BaseCommand):
             type=int,
             default=150,
             help="Most episodes to run through yt-dlp in one go (default 150)",
+        )
+        parser.add_argument(
+            "--recheck",
+            type=int,
+            default=40,
+            metavar="N",
+            help="Also re-check up to N older episodes that had no captions over 90 days "
+            "ago (default 40, 0 to skip)",
         )
         parser.add_argument(
             "--delay",
@@ -320,12 +330,21 @@ class Command(BaseCommand):
         return created
 
     def _enrich(self, channels, options):
-        from podcast.services.new_episodes import enrich_episodes, enrich_queryset
+        from podcast.services.new_episodes import (
+            enrich_episodes,
+            enrich_queryset,
+            recheck_queryset,
+        )
 
-        pending = list(enrich_queryset(channels)[: options["enrich_limit"]])
+        # New episodes first: if YouTube starts throttling, the run stops, and
+        # what is lost must be the re-checks rather than today's uploads.
+        fresh = list(enrich_queryset(channels)[: options["enrich_limit"]])
+        rechecks = list(recheck_queryset(channels)[: max(0, options["recheck"])])
+        pending = fresh + rechecks
         self.stdout.write("")
         self.stdout.write(self.style.MIGRATE_HEADING(
-            f"yt-dlp: members-only flag, chapters and transcript for {len(pending)} episode(s)"
+            f"yt-dlp: members-only flag, chapters and transcript for {len(fresh)} new "
+            f"episode(s), {len(rechecks)} older one(s) re-checked for captions"
         ))
         if not pending:
             return None
@@ -383,6 +402,17 @@ class Command(BaseCommand):
 
         still_pending = Episode.objects.filter(transcript__isnull=True).count()
         self.stdout.write(f"  episodes still waiting on yt-dlp: {still_pending}")
+
+        from podcast.services.new_episodes import recheck_queryset
+
+        due = recheck_queryset().count()
+        if due:
+            self.stdout.write(
+                f"  older episodes due a caption re-check: {due} (--recheck N does more per run)"
+            )
+        total = Episode.objects.count()
+        with_text = Episode.objects.filter(transcript__status=Transcript.Status.OK).count()
+        self.stdout.write(f"  transcripts overall     : {with_text} of {total} episodes")
 
         unlabelled = (
             Episode.objects.filter(transcript__status=Transcript.Status.OK, topics__isnull=True)

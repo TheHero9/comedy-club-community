@@ -25,7 +25,7 @@ export default async function NotFound() {
           <SearchTrigger size="md" />
         </div>
 
-        <LinkButton href="/" variant="outline" size="lg" block className="mt-2.5">
+        <LinkButton href="/episodes" variant="outline" size="lg" block className="mt-2.5">
           {copy.notFound.backHome}
         </LinkButton>
       </div>

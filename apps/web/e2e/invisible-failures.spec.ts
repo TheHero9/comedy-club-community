@@ -611,7 +611,7 @@ test.describe("invisible failure classes", () => {
       // The soft-404 bug returned 200 with an EMPTY body, so the status alone is
       // only half the guard.
       await expect(page.locator("h1")).toBeVisible();
-      await expect(page.locator("main a[href='/']")).toHaveCount(1);
+      await expect(page.locator("main a[href='/episodes']")).toHaveCount(1);
     });
 
     test("class 1 REGRESSION: a dead episode id 404s with real content", async ({ page }) => {

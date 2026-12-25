@@ -223,6 +223,7 @@ function ReportRow({ report, onDone }: { report: Report; onDone: () => void }) {
             <Button
               size="sm"
               disabled={resolve.isPending}
+              pending={resolve.isPending && resolve.variables === "resolved"}
               onClick={() => resolve.mutate("resolved")}
             >
               <Check className="h-4 w-4" />
@@ -232,6 +233,7 @@ function ReportRow({ report, onDone }: { report: Report; onDone: () => void }) {
               variant="ghost"
               size="sm"
               disabled={resolve.isPending}
+              pending={resolve.isPending && resolve.variables === "dismissed"}
               onClick={() => resolve.mutate("dismissed")}
             >
               <X className="h-4 w-4" />

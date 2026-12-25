@@ -126,27 +126,21 @@ export function toIsoDay(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-/** "преди 3 дни" style relative label for a watch-log entry. */
-export function relativeDay(iso: string, today: Date): string {
+/**
+ * "3 days ago" style label. The words come from `copy.common.daysAgo`, for the
+ * same reason `formatDate` takes the months: chrome follows the viewer's language.
+ */
+export function relativeDay(
+  iso: string,
+  today: Date,
+  daysAgo: (days: number) => string,
+): string {
   const parts = parseIsoDate(iso);
   if (!parts) return "";
   const then = new Date(parts.year, parts.month, parts.day);
   const now = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   const days = Math.round((now.getTime() - then.getTime()) / 86_400_000);
-
-  if (days <= 0) return "днес";
-  if (days === 1) return "вчера";
-  if (days < 7) return `преди ${days} дни`;
-  if (days < 30) {
-    const weeks = Math.round(days / 7);
-    return weeks === 1 ? "преди седмица" : `преди ${weeks} седмици`;
-  }
-  if (days < 365) {
-    const months = Math.round(days / 30);
-    return months === 1 ? "преди месец" : `преди ${months} месеца`;
-  }
-  const years = Math.round(days / 365);
-  return years === 1 ? "преди година" : `преди ${years} години`;
+  return daysAgo(Math.max(0, days));
 }
 
 /** "преди 12 сек" style label for the status page's last-checked line. */

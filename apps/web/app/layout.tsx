@@ -42,6 +42,9 @@ const jetbrainsMono = JetBrains_Mono({
   variable: "--font-jetbrains",
   subsets: ["latin", "cyrillic"],
   display: "swap",
+  // ⚡ Only small numbers and labels use it, so its two files (52 KB) load when
+  // the CSS asks for them instead of competing with the text fonts and the hero.
+  preload: false,
 });
 
 export async function generateMetadata(): Promise<Metadata> {

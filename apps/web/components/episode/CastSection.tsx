@@ -1,21 +1,21 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 
+import { NavProgress } from "@/components/shared/NavProgress";
 import { PersonAvatar } from "@/components/shared/PersonAvatar";
 import { useCopy } from "@/components/i18n/LocaleProvider";
 import { useViewerAuth } from "@/components/auth/ViewerAuthProvider";
 import { useEpisodeViewer } from "./viewer/EpisodeViewerContext";
 import { viewerApi } from "@/lib/auth";
-import { api } from "@/lib/api/client";
-import type { EpisodeCast, Me, Person, ViewerState } from "@/lib/api/podcast";
+import { notify } from "@/components/ui/toast";
+import { api, isApiError } from "@/lib/api/client";
+import type { EpisodeCast, Me, Person, Proposal } from "@/lib/api/podcast";
 
-import { CastProposer, PendingCastRow } from "./CastProposer";
-
-/** Stable reference, so the derived value does not change identity per render. */
-const EMPTY_IDS: number[] = [];
+import { CastProposer, PendingCastRow, type CastItem } from "./CastProposer";
 
 interface Props {
   youtubeId: string;
@@ -36,6 +36,9 @@ interface Props {
  * Client-side for the same reason as the moments list: the cast is fetched
  * with `revalidate: 60` and `router.refresh()` does not invalidate the server
  * fetch cache, so a suggestion would take up to a minute to appear.
+ *
+ * ⚡ Every decision changes the list FIRST and saves after. A failure puts the
+ * row back with the reason on it.
  */
 export function CastSection({
   youtubeId,
@@ -44,13 +47,13 @@ export function CastSection({
 }: Props) {
   const copy = useCopy();
   const { signedIn } = useViewerAuth();
-  const { requireIdentity } = useEpisodeViewer();
+  const router = useRouter();
+  const { requireIdentity, myProposalIds, reloadOwnership, claimOwnership } =
+    useEpisodeViewer();
   const [cast, setCast] = useState<EpisodeCast>(initialCast);
-  // 🚨 DERIVED, not reset in an effect. `react-hooks/set-state-in-effect` is
-  // an error in this repo: a synchronous setState inside an effect causes
-  // cascading renders. Signing out simply makes the derived value empty.
-  const [fetchedIds, setMyProposalIds] = useState<number[]>([]);
-  const myProposalIds = signedIn ? fetchedIds : EMPTY_IDS;
+  const [errors, setErrors] = useState<Record<number, string>>({});
+  const writing = useRef(0);
+  const nextTempId = useRef(-1);
 
   /**
    * 🚨 The SAME `["me"]` key the header and the profile page use, so this is
@@ -69,37 +72,123 @@ export function CastSection({
   });
   const isStaff = me.data?.role === "admin" || me.data?.role === "moderator";
 
-  useEffect(() => {
-    if (!signedIn) return;
-    const controller = new AbortController();
-    viewerApi
-      .get<ViewerState>(`/api/episodes/${encodeURIComponent(youtubeId)}/me`, {
-        signal: controller.signal,
-        cache: "no-store",
-      })
-      .then((state) => setMyProposalIds(state.my_proposal_ids ?? []))
-      .catch(() => undefined);
-    return () => controller.abort();
-  }, [youtubeId, signedIn]);
-
-  const reload = useCallback(async () => {
+  /**
+   * One write. When the LAST one in flight lands, the cast is read back - never
+   * earlier, or the answer would briefly undo a decision still on its way.
+   */
+  async function write<T>(send: () => Promise<T>): Promise<T> {
+    writing.current += 1;
     try {
-      const fresh = await api.get<EpisodeCast>(
-        `/api/episodes/${encodeURIComponent(youtubeId)}/participants`,
-        { cache: "no-store" },
-      );
-      setCast(fresh);
-      if (signedIn) {
-        const state = await viewerApi.get<ViewerState>(
-          `/api/episodes/${encodeURIComponent(youtubeId)}/me`,
-          { cache: "no-store" },
-        );
-        setMyProposalIds(state.my_proposal_ids ?? []);
-      }
+      return await send();
+    } finally {
+      writing.current -= 1;
+      if (writing.current === 0) void readBack();
+    }
+  }
+
+  async function readBack() {
+    try {
+      const [fresh] = await Promise.all([
+        api.get<EpisodeCast>(`/api/episodes/${encodeURIComponent(youtubeId)}/participants`, {
+          cache: "no-store",
+        }),
+        reloadOwnership(),
+      ]);
+      if (writing.current === 0) setCast(fresh);
+      // Drops the router's remembered copy of this page (see MomentsSection).
+      router.refresh();
     } catch {
       // The write succeeded; a failed refresh must not read as a failed save.
     }
-  }, [youtubeId, signedIn]);
+  }
+
+  async function propose(items: CastItem[]) {
+    const waiting: Proposal[] = items.map((item) => ({
+      id: nextTempId.current--,
+      display_name: item.label,
+      person_slug: item.person_slug ?? null,
+      role: item.role,
+      status: "pending",
+      created_at: new Date().toISOString(),
+      note: "",
+      is_mine: true,
+    }));
+    const temp = new Set(waiting.map((row) => row.id));
+    setCast((current) => ({ ...current, pending: [...current.pending, ...waiting] }));
+    try {
+      const saved = await write(() =>
+        viewerApi.post<Proposal[]>(
+          `/api/episodes/${encodeURIComponent(youtubeId)}/participants/batch`,
+          {
+            items: items.map(({ person_slug, name, role }) =>
+              name ? { name, role } : { person_slug, role },
+            ),
+          },
+        ),
+      );
+      const savedIds = new Set(saved.map((row) => row.id));
+      claimOwnership({ proposals: [...savedIds] });
+      setCast((current) => ({
+        ...current,
+        pending: [
+          ...current.pending.filter((row) => !temp.has(row.id) && !savedIds.has(row.id)),
+          ...saved,
+        ],
+      }));
+      notify.success(copy.episode.castProposed);
+    } catch (error) {
+      setCast((current) => ({
+        ...current,
+        pending: current.pending.filter((row) => !temp.has(row.id)),
+      }));
+      throw error;
+    }
+  }
+
+  /** Take a row off the list, do the work, and put it back if that failed. */
+  async function decide(
+    proposal: Proposal,
+    send: () => Promise<unknown>,
+    done?: string,
+    approvedAs?: { slug: string; name: string },
+  ) {
+    setErrors((current) => ({ ...current, [proposal.id]: "" }));
+    setCast((current) => ({
+      confirmed:
+        approvedAs && !current.confirmed.some((person) => person.slug === approvedAs.slug)
+          ? [
+              ...current.confirmed,
+              { id: proposal.id, avatar_url: "", role: proposal.role, ...approvedAs },
+            ]
+          : current.confirmed,
+      pending: current.pending.filter((row) => row.id !== proposal.id),
+    }));
+    try {
+      await write(send);
+      if (done) notify.success(done);
+    } catch (error) {
+      setCast((current) => ({
+        confirmed: approvedAs
+          ? current.confirmed.filter(
+              (person) =>
+                person.slug !== approvedAs.slug ||
+                cast.confirmed.some((known) => known.slug === person.slug),
+            )
+          : current.confirmed,
+        pending: current.pending.some((row) => row.id === proposal.id)
+          ? current.pending
+          : [...current.pending, proposal].sort((a, b) => a.id - b.id),
+      }));
+      // On the row, not a toast: a toast about "a suggestion" does not say which.
+      setErrors((current) => ({
+        ...current,
+        [proposal.id]: isApiError(error) ? error.userMessage : copy.errors.generic,
+      }));
+    }
+  }
+
+  const reviewUrl = (proposal: Proposal, action: "approve" | "reject") =>
+    `/api/moderation/participant-proposals/${proposal.id}/${action}`;
 
   const confirmed = cast.confirmed ?? [];
   const pending = cast.pending ?? [];
@@ -114,6 +203,7 @@ export function CastSection({
               href={`/episodes?person=${encodeURIComponent(person.slug)}`}
               className="w-[92px] shrink-0 text-center outline-none"
             >
+              <NavProgress />
               <span className="mx-auto block w-16">
                 <PersonAvatar name={person.name} slug={person.slug} size="md" />
               </span>
@@ -139,7 +229,30 @@ export function CastSection({
               myProposalIds={myProposalIds}
               isStaff={isStaff}
               people={people}
-              onChanged={reload}
+              error={errors[proposal.id] || null}
+              onApprove={(person) =>
+                void decide(
+                  proposal,
+                  () =>
+                    viewerApi.post(reviewUrl(proposal, "approve"), {
+                      person_slug: person.slug,
+                    }),
+                  copy.episode.castApproved,
+                  person,
+                )
+              }
+              onReject={() =>
+                void decide(
+                  proposal,
+                  () => viewerApi.post(reviewUrl(proposal, "reject"), {}),
+                  copy.episode.castRejected,
+                )
+              }
+              onWithdraw={() =>
+                void decide(proposal, () =>
+                  viewerApi.delete(`/api/participant-proposals/${proposal.id}`),
+                )
+              }
             />
           ))}
         </ul>
@@ -148,8 +261,9 @@ export function CastSection({
       <CastProposer
         youtubeId={youtubeId}
         people={people}
+        isStaff={isStaff}
         onSignInRequired={requireIdentity}
-        onProposed={reload}
+        onPropose={propose}
       />
     </>
   );

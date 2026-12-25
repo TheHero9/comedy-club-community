@@ -262,6 +262,135 @@ def test_13_3_a_token_that_expires_in_a_second_still_works_now(clerk, rsa_key, d
     assert clerk.authenticate(_request(), _clerk_token(rsa_key, lifetime_sec=30)) is not None
 
 
+# --- the Backend API lookup behind a session token that names nobody --------
+
+
+@pytest.fixture
+def clerk_lookups(monkeypatch):
+    """Record every call that would go to api.clerk.com, and answer it."""
+    from podcast.auth import clerk_api
+
+    state = {"calls": [], "name": "Ivan Petrov", "down": False}
+
+    def fetch_user(subject):
+        state["calls"].append(subject)
+        if state["down"]:
+            return None
+        return {
+            "display_name": state["name"],
+            "avatar_url": "https://img.example/a.png",
+            "username": "",
+            "email": "",
+        }
+
+    monkeypatch.setattr(clerk_api, "fetch_user", fetch_user)
+    return state
+
+
+def test_clerk_is_asked_for_a_name_once_not_on_every_request(
+    clerk, rsa_key, db, clerk_lookups
+):
+    for _ in range(3):
+        user = clerk.authenticate(_request(), _clerk_token(rsa_key))
+
+    assert clerk_lookups["calls"] == ["user_2abcDEF"]
+    # Skipping the lookup must not blank what the first one stored.
+    user.profile.refresh_from_db()
+    assert user.profile.display_name == "Ivan Petrov"
+    assert user.profile.avatar_url == "https://img.example/a.png"
+
+
+def test_a_name_changed_in_clerk_arrives_once_the_window_passes(
+    clerk, rsa_key, db, clerk_lookups
+):
+    from django.core.cache import cache
+
+    clerk.authenticate(_request(), _clerk_token(rsa_key))
+    clerk_lookups["name"] = "Ivan Ivanov"
+    cache.clear()  # what the TTL does
+
+    user = clerk.authenticate(_request(), _clerk_token(rsa_key))
+    user.profile.refresh_from_db()
+    assert user.profile.display_name == "Ivan Ivanov"
+
+
+def test_clearing_a_name_brings_the_google_one_back_on_the_next_request(
+    clerk, rsa_key, db, clerk_lookups
+):
+    """Not ten minutes later: "" means "use my Google name again"."""
+    from podcast.api.me import update_me
+    from podcast.api.schemas import ProfileIn
+
+    request = _request()
+    request.auth = clerk.authenticate(_request(), _clerk_token(rsa_key))
+    update_me(request, ProfileIn(display_name="Ванката"))
+    user = clerk.authenticate(_request(), _clerk_token(rsa_key))
+    user.profile.refresh_from_db()
+    assert user.profile.display_name == "Ванката"
+
+    request.auth = user
+    update_me(request, ProfileIn(display_name=""))
+    user = clerk.authenticate(_request(), _clerk_token(rsa_key))
+    user.profile.refresh_from_db()
+    assert user.profile.display_name == "Ivan Petrov"
+    assert len(clerk_lookups["calls"]) == 2
+
+
+def test_an_account_deleted_and_recreated_is_looked_up_again(
+    clerk, rsa_key, db, clerk_lookups
+):
+    """The marker outlives the row; a new row still needs its real name."""
+    clerk.authenticate(_request(), _clerk_token(rsa_key)).delete()
+
+    user = clerk.authenticate(_request(), _clerk_token(rsa_key))
+    assert len(clerk_lookups["calls"]) == 2
+    assert user.profile.display_name == "Ivan Petrov"
+
+
+def test_a_clerk_outage_is_not_retried_on_every_request(
+    clerk, rsa_key, db, clerk_lookups
+):
+    clerk_lookups["down"] = True
+    for _ in range(3):
+        assert clerk.authenticate(_request(), _clerk_token(rsa_key)) is not None
+    assert len(clerk_lookups["calls"]) == 1
+
+
+def test_a_suspended_member_is_refused_inside_the_window(
+    clerk, rsa_key, db, clerk_lookups
+):
+    """🔒 Only the NAME lookup is remembered, never the decision to let them in."""
+    user = clerk.authenticate(_request(), _clerk_token(rsa_key))
+    user.is_active = False
+    user.save(update_fields=["is_active"])
+    assert clerk.authenticate(_request(), _clerk_token(rsa_key)) is None
+
+
+def test_a_cache_outage_never_blocks_a_sign_in(
+    clerk, rsa_key, db, clerk_lookups, monkeypatch
+):
+    from podcast.auth import backends
+
+    class _Broken:
+        def get(self, *args, **kwargs):
+            raise ConnectionError("redis is down")
+
+        set = get
+
+    monkeypatch.setattr(backends, "cache", _Broken())
+    assert clerk.authenticate(_request(), _clerk_token(rsa_key)) is not None
+
+
+def test_a_signed_in_response_is_never_storable(client, alice, as_alice):
+    """🔒 The browser client no longer sends `no-store`; the API must say it."""
+    response = client.get(f"{BASE}/me", **as_alice)
+    assert response["Cache-Control"] == "private, no-store"
+
+
+def test_a_public_response_is_left_alone(client, db):
+    assert not client.get(f"{BASE}/channels").has_header("Cache-Control")
+
+
 def test_13_4_a_valid_token_provisions_exactly_one_user_and_profile(clerk, rsa_key, db):
     token = _clerk_token(rsa_key, name="Иван", username="ivan")
     first = clerk.authenticate(_request(), token)

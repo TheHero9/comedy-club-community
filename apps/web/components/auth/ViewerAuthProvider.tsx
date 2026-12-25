@@ -59,7 +59,7 @@ function ClerkBridge({ children }: { children: ReactNode }) {
         void clerk.openSignIn({});
       },
       signOut: () => {
-        void clerk.signOut({ redirectUrl: "/" });
+        void clerk.signOut({ redirectUrl: "/episodes" });
       },
     }),
     [clerk, isLoaded, isSignedIn],

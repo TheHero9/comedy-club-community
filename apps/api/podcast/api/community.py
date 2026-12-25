@@ -259,12 +259,8 @@ def list_moments(request, youtube_id: str):
     return [moment_out(moment) for moment in moments]
 
 
-@router.post("/episodes/{youtube_id}/moments", response=MomentOut)
-def add_moment(request, youtube_id: str, payload: MomentIn):
-    """A community timestamp. With no creator chapters on these channels, moments
-    are the PRIMARY searchable structure inside an episode."""
-    episode = get_object_or_404(Episode, youtube_id=youtube_id)
-
+def _clean_moment(episode: Episode, payload: MomentIn) -> tuple[int | None, str]:
+    """The one set of rules for a moment's time and text, for adding AND editing."""
     # 🚨 Parsed HERE, from what the member typed. The web form parses the same
     # grammar for instant feedback, but a client is never an authority on its
     # own input - same rule as never trusting a client-supplied user id.
@@ -291,6 +287,16 @@ def add_moment(request, youtube_id: str, payload: MomentIn):
     label = payload.label.strip()
     if not label:
         raise HttpError(422, "Moment label cannot be empty")
+    return timestamp_sec, label
+
+
+@router.post("/episodes/{youtube_id}/moments", response=MomentOut)
+def add_moment(request, youtube_id: str, payload: MomentIn):
+    """A community timestamp. With no creator chapters on these channels, moments
+    are the PRIMARY searchable structure inside an episode."""
+    episode = get_object_or_404(Episode, youtube_id=youtube_id)
+
+    timestamp_sec, label = _clean_moment(episode, payload)
 
     # 🚨 An ABUSE CEILING, per member per episode - see MAX_TOPICS_PER_EPISODE
     # for the same reasoning. Every moment queues a Celery re-index, and the
@@ -320,6 +326,27 @@ def add_moment(request, youtube_id: str, payload: MomentIn):
     schedule_episode_reindex(episode.pk)
 
     moment.user = request.auth
+    return moment_out(moment, viewer=request.auth)
+
+
+@router.patch("/moments/{moment_id}", response=MomentOut)
+def edit_moment(request, moment_id: int, payload: MomentIn):
+    """Fix the time or the words of your OWN moment.
+
+    🔒 Owner only, moderators included: a moderator can remove a moment (with a
+    reason), but never put words under somebody else's name.
+
+    The payload is the whole moment, so a missing time means "no time any more".
+    """
+    moment = get_object_or_404(
+        Moment.objects.select_related("episode", "user", "user__profile"), id=moment_id
+    )
+    if moment.user_id != request.auth.id:
+        raise HttpError(403, "You can only edit your own moments")
+
+    moment.timestamp_sec, moment.label = _clean_moment(moment.episode, payload)
+    moment.save(update_fields=["timestamp_sec", "label"])
+    schedule_episode_reindex(moment.episode_id)
     return moment_out(moment, viewer=request.auth)
 
 

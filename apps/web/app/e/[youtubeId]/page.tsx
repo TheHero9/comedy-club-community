@@ -174,6 +174,17 @@ export default async function EpisodePage({ params }: PageProps<"/e/[youtubeId]"
   const { youtubeId: raw } = await params;
   const youtubeId = decodeRouteParam(raw);
 
+  // ⚡ Started before the episode is awaited: none of these need it, only its id.
+  // Each one has its own `.catch`, so a 404 below leaves nothing unhandled.
+  const extras = Promise.all([
+    listMoments(youtubeId).catch(() => []),
+    listComments(youtubeId, { limit: COMMENT_LIMIT }).catch(() => null),
+    // Both `.catch` to an empty shape: the cast is additive, and a throw inside
+    // a Server Component is an unhandled throw and therefore a 500 page.
+    listCast(youtubeId).catch(() => ({ confirmed: [], pending: [] })),
+    listPeople().catch(() => []),
+  ]);
+
   let episode: Episode;
   try {
     episode = await getEpisode(youtubeId);
@@ -182,14 +193,9 @@ export default async function EpisodePage({ params }: PageProps<"/e/[youtubeId]"
     throw error;
   }
 
-  const [moments, comments, similar, cast, people] = await Promise.all([
-    listMoments(youtubeId).catch(() => []),
-    listComments(youtubeId, { limit: COMMENT_LIMIT }).catch(() => null),
+  const [similar, [moments, comments, cast, people]] = await Promise.all([
     loadSimilar(episode),
-    // Both `.catch` to an empty shape: the cast is additive, and a throw inside
-    // a Server Component is an unhandled throw and therefore a 500 page.
-    listCast(youtubeId).catch(() => ({ confirmed: [], pending: [] })),
-    listPeople().catch(() => []),
+    extras,
   ]);
 
   const duration = formatDuration(episode.duration_sec);

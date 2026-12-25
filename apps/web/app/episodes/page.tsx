@@ -14,6 +14,7 @@ import {
 } from "@/components/browse/filter-model";
 import { FilterBar } from "@/components/browse/FilterBar";
 import { EpisodeCard } from "@/components/episode/EpisodeCard";
+import { LatestWatchedRail } from "@/components/episode/LatestWatchedRail";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { LinkPending } from "@/components/shared/LinkPending";
 import { LayoutList } from "lucide-react";
@@ -29,10 +30,14 @@ import { cn } from "@/lib/utils";
  * round trips stay cached at the fetch layer (`PUBLIC_CACHE`), so what moved is
  * the HTML render, not the data.
  */
-export async function generateMetadata(): Promise<Metadata> {
+export async function generateMetadata({
+  searchParams,
+}: PageProps<"/episodes">): Promise<Metadata> {
   const copy = await getCopy();
+  const filtered = Object.keys(await searchParams).length > 0;
   return {
-    title: copy.browse.title,
+    // The plain list is the front page of the site, so it carries the site's name.
+    title: filtered ? copy.browse.title : { absolute: copy.app.name },
     description: copy.app.description,
   };
 }
@@ -44,43 +49,41 @@ export default async function EpisodesPage({
   const query = await searchParams;
   const filters = readFilters(query);
 
-  const [episodes, channels, people] = await Promise.all([
+  const [episodes, channels, people, kinds] = await Promise.all([
     listEpisodes(toApiQuery(filters)),
     listChannels(),
     listPeople(),
-  ]);
-
-  // Per-option counts. These are the unfiltered totals for each option, which
-  // is what makes them stable enough to be worth reading: a count that changed
-  // every time another group moved would just be noise. The live filtered
-  // total is on the apply button instead.
-  const countedGroups = await Promise.all([
+    // The counts need nothing from the calls above, so they share the one wait.
     Promise.all(
       kindOptions(copy).map(async (option) => ({
         ...option,
         count: (await listEpisodes({ kind: option.value, limit: 1 })).meta.total,
       })),
     ),
-    Promise.all(
-      // 🚨 `icon` carries the channel avatar so the chip can render the picture
-      // instead of the name. `label` stays the full name because it is still
-      // the chip's accessible name and its tooltip - dropping it would leave a
-      // filter whose only identity is an image that may 404.
-      channels.map(async (channel) => ({
-        value: channel.slug,
-        label: channel.name,
-        iconUrl: channel.avatar_url,
-        count: channel.episode_count,
-      })),
-    ),
-    Promise.all(
-      people.map(async (person) => ({
-        value: person.slug,
-        label: person.name,
-        count: person.appearance_count,
-      })),
-    ),
   ]);
+
+  // Per-option counts. These are the unfiltered totals for each option, which
+  // is what makes them stable enough to be worth reading: a count that changed
+  // every time another group moved would just be noise. The live filtered
+  // total is on the apply button instead.
+  const countedGroups = [
+    kinds,
+    // 🚨 `icon` carries the channel avatar so the chip can render the picture
+    // instead of the name. `label` stays the full name because it is still
+    // the chip's accessible name and its tooltip - dropping it would leave a
+    // filter whose only identity is an image that may 404.
+    channels.map((channel) => ({
+      value: channel.slug,
+      label: channel.name,
+      iconUrl: channel.avatar_url,
+      count: channel.episode_count,
+    })),
+    people.map((person) => ({
+      value: person.slug,
+      label: person.name,
+      count: person.appearance_count,
+    })),
+  ];
 
   const groups: FilterGroupDef[] = [
     {
@@ -121,6 +124,10 @@ export default async function EpisodesPage({
    */
   const channelAvatars = new Map(channels.map((c) => [c.id, c.avatar_url]));
 
+  // The way back to what you were watching, on the plain front page only: once
+  // someone filters, they are looking for something else.
+  const showLatest = Object.keys(query).length === 0;
+
   const shown = episodes.items.length;
   const total = episodes.meta.total;
 
@@ -136,6 +143,8 @@ export default async function EpisodesPage({
 
   return (
     <Page>
+      {showLatest ? <LatestWatchedRail /> : null}
+
       <div className="flex flex-wrap items-baseline gap-3">
         <PageHeading title={copy.browse.title} icon={LayoutList} />
         <p className="text-[13.5px] text-subtle-foreground">

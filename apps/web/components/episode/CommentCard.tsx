@@ -37,7 +37,11 @@ export function CommentCard({ comment }: { comment: Comment }) {
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[13.5px] font-semibold">{authorName}</span>
           <span className="font-mono text-[11px] text-subtle-foreground">
-            {relativeDay(comment.created_at.slice(0, 10), new Date())}
+            {relativeDay(
+              comment.created_at.slice(0, 10),
+              new Date(),
+              copy.common.daysAgo,
+            )}
           </span>
           <span aria-hidden className="flex-1" />
           <ReportDialog

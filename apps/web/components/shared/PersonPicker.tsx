@@ -1,12 +1,19 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Check, ChevronDown, PenLine, Search } from "lucide-react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Check,
+  ChevronDown,
+  LoaderCircle,
+  PenLine,
+  Search,
+  UserPlus,
+} from "lucide-react";
 
 import { useCopy } from "@/components/i18n/LocaleProvider";
 import { PersonAvatar } from "@/components/shared/PersonAvatar";
-import { api } from "@/lib/api/client";
+import { api, isApiError } from "@/lib/api/client";
 import type { Person } from "@/lib/api/podcast";
 import { cn } from "@/lib/utils";
 
@@ -43,8 +50,22 @@ interface Props {
    * Offered as the last row when present: "not listed, I will type a name".
    * Absent on the moderation side, where a typed name is exactly what a
    * moderator is resolving AWAY from.
+   *
+   * Receives what was typed in the search box, so a name already typed once is
+   * never typed twice.
    */
-  onCustom?: () => void;
+  onCustom?: (typed: string) => void;
+  /**
+   * Moderators and admins only: add the typed name to the People list without
+   * leaving this form, exactly like the button on /me/people. The new person is
+   * selected as soon as it exists.
+   *
+   * 🔒 Never pass it for a member. Their typed name is a suggestion for a
+   * moderator to match, not a `Person` - see CastProposer.
+   */
+  onCreate?: (name: string) => Promise<Person>;
+  /** Mount with the panel open - for a line that was just added. */
+  defaultOpen?: boolean;
   /** Marks the custom row as the current choice. */
   customActive?: boolean;
   placeholder?: string;
@@ -75,6 +96,8 @@ export function PersonPicker({
   onSelect,
   initialPeople,
   onCustom,
+  onCreate,
+  defaultOpen = false,
   customActive = false,
   placeholder,
   disabled = false,
@@ -85,7 +108,10 @@ export function PersonPicker({
   const fieldId = useId();
   const listId = `${fieldId}-list`;
 
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
   const [term, setTerm] = useState("");
   const [settled, setSettled] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -130,11 +156,18 @@ export function PersonPicker({
   // The seed only stands in for an unsearched list. Once a term is typed, an
   // unfiltered roster would be a wrong answer rather than a stale one.
   const options = people.data ?? (settled ? [] : (initialPeople ?? []));
-  const rowCount = options.length + (onCustom ? 1 : 0);
+  const typed = term.trim();
+  // Offered only for a name that is not already on the list being looked at.
+  const canCreate =
+    Boolean(onCreate) &&
+    typed.length > 0 &&
+    !options.some((person) => person.name.toLowerCase() === typed.toLowerCase());
+  const createIndex = canCreate ? options.length : -1;
+  const customIndex = onCustom ? options.length + (canCreate ? 1 : 0) : -1;
+  const rowCount = options.length + (canCreate ? 1 : 0) + (onCustom ? 1 : 0);
   // Clamped at render rather than reset in an effect: the list changes on every
   // keystroke, and an index left pointing past the end would select nothing.
   const active = rowCount === 0 ? -1 : Math.min(activeIndex, rowCount - 1);
-  const customIndex = onCustom ? options.length : -1;
 
   // Keeps the highlighted row in view while arrowing through a long list.
   useEffect(() => {
@@ -148,9 +181,34 @@ export function PersonPicker({
     setTerm("");
     setSettled("");
     setActiveIndex(0);
+    setCreateError(null);
     // Focus follows the panel back to the control that opened it, or a keyboard
     // user is returned to the top of the document with no way back.
     triggerRef.current?.focus();
+  }
+
+  async function create() {
+    if (!onCreate || creating) return;
+    setCreating(true);
+    setCreateError(null);
+    try {
+      const person = await onCreate(typed);
+      void queryClient.invalidateQueries({ queryKey: ["people"] });
+      void queryClient.invalidateQueries({ queryKey: ["manage"] });
+      onSelect(person);
+      close();
+    } catch (caught) {
+      // 409 is the duplicate guard: the person exists, so search finds them.
+      setCreateError(
+        isApiError(caught)
+          ? caught.status === 409
+            ? copy.manage.duplicate
+            : caught.userMessage
+          : copy.errors.generic,
+      );
+    } finally {
+      setCreating(false);
+    }
   }
 
   function choose(index: number) {
@@ -158,9 +216,15 @@ export function PersonPicker({
     // empty. Without this guard it would equal `customIndex` on a picker that
     // has no custom row (also -1) and Enter would silently close the panel.
     if (index < 0) return;
+    if (index === createIndex) {
+      void create();
+      return;
+    }
     if (index === customIndex) {
-      onCustom?.();
+      // `close` moves focus to the trigger, so it goes first: the name field
+      // that `onCustom` mounts takes focus for itself.
       close();
+      onCustom?.(typed);
       return;
     }
     const person = options[index];
@@ -291,6 +355,31 @@ export function PersonPicker({
               );
             })}
 
+            {canCreate ? (
+              <li
+                id={`${fieldId}-row-${createIndex}`}
+                role="option"
+                aria-selected={false}
+                aria-disabled={creating || undefined}
+                onPointerEnter={() => setActiveIndex(createIndex)}
+                onClick={() => choose(createIndex)}
+                className={cn(
+                  "flex cursor-pointer items-center gap-2.5 border-t border-border px-3 py-2",
+                  createIndex === active && "bg-elevated",
+                )}
+              >
+                {creating ? (
+                  <LoaderCircle
+                    className="size-4 shrink-0 animate-spin text-subtle-foreground"
+                    aria-hidden
+                  />
+                ) : (
+                  <UserPlus className="size-4 shrink-0 text-subtle-foreground" aria-hidden />
+                )}
+                <span className="text-small font-semibold">{copy.picker.create(typed)}</span>
+              </li>
+            ) : null}
+
             {onCustom ? (
               <li
                 id={`${fieldId}-row-${customIndex}`}
@@ -304,7 +393,9 @@ export function PersonPicker({
                 )}
               >
                 <PenLine className="size-4 shrink-0 text-subtle-foreground" aria-hidden />
-                <span className="text-small">{copy.picker.custom}</span>
+                <span className="text-small">
+                  {typed ? copy.picker.customNamed(typed) : copy.picker.custom}
+                </span>
               </li>
             ) : null}
 
@@ -314,6 +405,12 @@ export function PersonPicker({
               options, and a bare `<li>` of prose inside one is an
               `aria-required-children` violation `e2e/a11y.spec.ts` would fail
               the build on. */}
+          {createError ? (
+            <p role="alert" className="px-3 py-2 text-[12.5px] text-primary-text">
+              {createError}
+            </p>
+          ) : null}
+
           {options.length === 0 && !people.isFetching ? (
             <p className="px-3 py-3 text-small text-subtle-foreground">
               {copy.picker.empty}

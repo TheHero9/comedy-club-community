@@ -20,9 +20,9 @@ import { useLinkStatus } from "next/link";
  * link clicked.
  *
  * `position: fixed` so it never affects the card it sits inside, and the CSS
- * (globals.css, `.nav-progress`) starts it invisible with a 120ms animation
- * delay - a navigation that resolves faster than that shows nothing at all
- * rather than flashing.
+ * (globals.css, `.nav-progress`) shows it on the very next frame, already 14%
+ * wide, while the tapped card dims. It used to wait 120ms so a fast navigation
+ * would not flash; the owner read that wait as a dead click (2026-12-25).
  */
 export function NavProgress() {
   const { pending } = useLinkStatus();

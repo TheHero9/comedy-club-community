@@ -23,7 +23,7 @@ export function RecentEpisodeMark({
   channelName: string;
 }) {
   useEffect(() => {
-    rememberEpisode({ youtubeId, title, channelName });
+    rememberEpisode({ youtubeId, title, channelName, openedAt: Date.now() });
   }, [youtubeId, title, channelName]);
 
   return null;

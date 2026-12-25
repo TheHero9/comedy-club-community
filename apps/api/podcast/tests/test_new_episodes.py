@@ -27,7 +27,12 @@ from podcast.services.ingestion import (
     list_channel_uploads,
     sync_channel_via_api,
 )
-from podcast.services.new_episodes import EnrichResult, enrich_episode, enrich_queryset
+from podcast.services.new_episodes import (
+    EnrichResult,
+    enrich_episode,
+    enrich_queryset,
+    recheck_queryset,
+)
 from podcast.services.transcripts import fetch_and_store, pending_queryset
 
 pytestmark = pytest.mark.django_db
@@ -290,3 +295,51 @@ def test_short_videos_follow_the_answers_given_up_front(channel, monkeypatch):
         "shortUnsure": LATER,
         "premiere001": LATER,
     }
+
+
+def _no_captions(episode, *, days_ago):
+    return Transcript.objects.create(
+        episode=episode,
+        status=Transcript.Status.UNAVAILABLE,
+        checked_at=timezone.now() - timedelta(days=days_ago),
+    )
+
+
+@pytest.mark.parametrize(("days_ago", "due"), [(91, True), (30, False)])
+def test_an_old_episode_without_captions_comes_due_again(episode, days_ago, due):
+    _no_captions(episode, days_ago=days_ago)
+
+    assert recheck_queryset().filter(pk=episode.pk).exists() is due
+    # Never mixed in with the new uploads, which always go first.
+    assert not enrich_queryset().filter(pk=episode.pk).exists()
+
+
+def test_a_stored_transcript_is_never_rechecked(episode):
+    Transcript.objects.create(
+        episode=episode,
+        status=Transcript.Status.OK,
+        checked_at=timezone.now() - timedelta(days=400),
+    )
+    assert not recheck_queryset().exists()
+
+
+def test_rechecking_still_without_captions_waits_another_round_and_queues_nothing(
+    episode, django_capture_on_commit_callbacks
+):
+    """A sync from the PC queues tasks on the LOCAL broker, with a production id."""
+    episode.upload_date = timezone.localdate() - timedelta(days=400)
+    episode.save()
+    _no_captions(episode, days_ago=91)
+
+    with (
+        mock.patch(
+            "podcast.services.transcripts.fetch_transcript",
+            side_effect=TranscriptUnavailable("none"),
+        ),
+        mock.patch("podcast.services.indexing.schedule_transcript_removal") as removal,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        fetch_and_store(episode)
+
+    removal.assert_not_called()
+    assert not recheck_queryset().filter(pk=episode.pk).exists()

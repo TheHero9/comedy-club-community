@@ -221,7 +221,8 @@ export function MembershipEditor({
           variant="primary"
           size="xl"
           className="flex-1"
-          disabled={saving || !valid}
+          disabled={!valid}
+          pending={saving}
           onClick={save}
         >
           {saving ? copy.rating.saving : copy.profile.save}

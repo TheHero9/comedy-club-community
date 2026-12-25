@@ -117,10 +117,9 @@ export function RateSheet() {
           variant="primary"
           size="xl"
           className="flex-1"
-          disabled={viewer.saving}
           onClick={() => viewer.saveRating(picked)}
         >
-          {viewer.saving ? copy.rating.saving : copy.rating.save}
+          {copy.rating.save}
         </Button>
       </div>
 
@@ -130,7 +129,6 @@ export function RateSheet() {
       {viewer.myRating !== null ? (
         <div className="mt-2.5 flex justify-center">
           <ConfirmButton
-            disabled={viewer.saving}
             question={copy.rating.confirmRemoveTitle}
             confirmLabel={copy.rating.confirmRemoveCta}
             onConfirm={() => viewer.clearRating()}

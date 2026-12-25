@@ -1,23 +1,21 @@
 "use client";
 
-import { useState } from "react";
-import { Clock, Plus, Trash2 } from "lucide-react";
+import { useId, useState } from "react";
+import { Clock, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { PublicNameNotice } from "@/components/profile/PublicNameNotice";
-import { notify } from "@/components/ui/toast";
 import { useCopy } from "@/components/i18n/LocaleProvider";
 import { useViewerAuth } from "@/components/auth/ViewerAuthProvider";
 import { DraftNotice } from "@/components/shared/DraftNotice";
-import { viewerApi } from "@/lib/auth";
 import { isApiError } from "@/lib/api/client";
-import type { Moment } from "@/lib/api/podcast";
 import { draftKey } from "@/lib/drafts";
 import { useDraft } from "@/lib/use-draft";
 import { maskTimestampInput, parseTimestamp } from "@/lib/timestamp";
+import { cn } from "@/lib/utils";
 
-/** What the composer holds between keystrokes and across a lost submit. */
-interface MomentDraft {
+/** What a moment form holds between keystrokes and across a lost submit. */
+export interface MomentDraft {
   time: string;
   label: string;
 }
@@ -32,12 +30,8 @@ interface Props {
   /** Used to reject a time past the end BEFORE a round trip. */
   durationSec: number | null;
   onSignInRequired: () => void;
-  /**
-   * Re-fetch the list. NOT `router.refresh()`: the moment list is cached with
-   * `revalidate: 60` and refresh does not invalidate the server fetch cache,
-   * so the new row would be invisible for up to a minute.
-   */
-  onAdded: () => void | Promise<void>;
+  /** Shows the row at once and saves it. Rejects when the save failed. */
+  onAdd: (values: MomentDraft) => Promise<void>;
 }
 
 /**
@@ -52,7 +46,7 @@ export function MomentComposer({
   youtubeId,
   durationSec,
   onSignInRequired,
-  onAdded,
+  onAdd,
 }: Props) {
   const copy = useCopy();
   // 🚨 `ready` is Clerk's `isLoaded`. It was exposed with the auth seam in wave
@@ -67,8 +61,6 @@ export function MomentComposer({
     EMPTY_DRAFT,
     isDraftEmpty,
   );
-  const { time, label } = draft.value;
-
   const [opened, setOpen] = useState(false);
   // Restoring text nobody can see would be no restore at all, so a kept draft
   // opens the form itself. `acknowledge()` is what lets Cancel close it again
@@ -76,17 +68,6 @@ export function MomentComposer({
   const open = opened || draft.restored;
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-
-  const setTime = (next: string) => draft.setValue({ time: next, label });
-  const setLabel = (next: string) => draft.setValue({ time, label: next });
-
-  const errorFor = (key: NonNullable<ReturnType<typeof parseTimestamp>["errorKey"]>) =>
-    ({
-      malformed: copy.episode.momentTimeMalformed,
-      overSixty: copy.episode.momentTimeOverSixty,
-      tooLong: copy.episode.momentTimeTooLong,
-      pastEnd: copy.episode.momentTimePastEnd,
-    })[key];
 
   function start() {
     // 🚨 `!ready` is NOT `!signedIn`. Treating "Clerk has not answered yet" as
@@ -100,47 +81,24 @@ export function MomentComposer({
     setOpen(true);
   }
 
-  async function submit(event: React.FormEvent) {
-    event.preventDefault();
+  async function submit(values: MomentDraft) {
     setError(null);
-
-    const parsed = parseTimestamp(time);
-    if (!parsed.ok) {
-      setError(errorFor(parsed.errorKey!));
-      return;
-    }
-    // `parsed.seconds === null` is the blank field, which is allowed and means
-    // "a note about the whole episode". Only a real number can be past the end.
-    if (parsed.seconds !== null && durationSec && parsed.seconds > durationSec) {
-      setError(copy.episode.momentTimePastEnd);
-      return;
-    }
-    if (!label.trim()) {
-      setError(copy.episode.momentWhatPlaceholder);
-      return;
-    }
-
     setSaving(true);
+    // ⚡ Closed right away: the row is already in the list. The draft is NOT
+    // cleared yet, so a failure below reopens the form exactly as it was typed.
+    draft.acknowledge();
+    setOpen(false);
     try {
-      await viewerApi.post<Moment>(
-        `/api/episodes/${encodeURIComponent(youtubeId)}/moments`,
-        // The STRING, not our parsed number. The API is the authority.
-        { timestamp: time.trim(), label: label.trim() },
-      );
+      await onAdd(values);
       // 🚨 The draft is forgotten HERE and nowhere earlier - only a 2xx means
-      // the text exists somewhere other than this browser. Clearing it
-      // optimistically before the await would reproduce the exact loss this
-      // module was written for.
+      // the text exists somewhere other than this browser.
       draft.clear();
-      setOpen(false);
-      notify.success(copy.episode.momentAdded);
-      await onAdded();
     } catch (caught) {
       // `userMessage` is sourced from copy.errors, so it is localised. The
       // API's own `detail` is English developer text and must not be rendered
-      // into a Bulgarian UI - the client-side checks above already cover the
-      // cases a member can actually hit.
+      // into a Bulgarian UI.
       setError(isApiError(caught) ? caught.userMessage : copy.errors.generic);
+      setOpen(true);
     } finally {
       setSaving(false);
     }
@@ -148,16 +106,140 @@ export function MomentComposer({
 
   if (!open) {
     return (
-      <Button variant="outline" size="sm" className="mt-3" onClick={start} disabled={!ready}>
-        <Plus className="h-4 w-4" />
+      <Button variant="outline" size="sm" className="mt-3" onClick={start} disabled={!ready} pending={saving}>
+        {saving ? null : <Plus className="h-4 w-4" />}
         {signedIn ? copy.episode.momentAdd : copy.episode.momentSignedOut}
       </Button>
     );
   }
 
   return (
-    <form onSubmit={submit} className="mt-3 rounded-lg border border-border bg-card p-3">
-      {draft.restored ? <DraftNotice onDiscard={draft.clear} /> : null}
+    <MomentForm
+      values={draft.value}
+      onChange={draft.setValue}
+      durationSec={durationSec}
+      submitLabel={copy.episode.momentSave}
+      onSubmit={submit}
+      serverError={error}
+      notice={draft.restored ? <DraftNotice onDiscard={draft.clear} /> : null}
+      onCancel={() => {
+        // Closes the form and KEEPS the draft. Discarding is a separate,
+        // named action on the notice - closing a form is not consent to
+        // throw away what is in it.
+        draft.acknowledge();
+        setOpen(false);
+        setError(null);
+      }}
+    />
+  );
+}
+
+/**
+ * Changing a moment you added: the same form, in place of the row.
+ *
+ * Mounted only while editing. Its draft lives under the moment's own key, so a
+ * failed save or a reload brings the edited text back the next time it opens.
+ */
+export function MomentEditor({
+  original,
+  storageKey,
+  durationSec,
+  serverError,
+  onSubmit,
+  onCancel,
+}: {
+  original: MomentDraft;
+  storageKey: string;
+  durationSec: number | null;
+  serverError: string | null;
+  onSubmit: (values: MomentDraft) => void;
+  onCancel: () => void;
+}) {
+  const copy = useCopy();
+  const draft = useDraft<MomentDraft>(
+    storageKey,
+    original,
+    (next) => next.time === original.time && next.label === original.label,
+  );
+
+  return (
+    <MomentForm
+      values={draft.value}
+      onChange={draft.setValue}
+      durationSec={durationSec}
+      submitLabel={copy.episode.momentEditSave}
+      onSubmit={onSubmit}
+      serverError={serverError}
+      notice={draft.restored ? <DraftNotice onDiscard={draft.clear} /> : null}
+      onCancel={onCancel}
+      className="mt-0 w-full"
+    />
+  );
+}
+
+/** The fields and their checks, shared by adding and editing. */
+function MomentForm({
+  values,
+  onChange,
+  durationSec,
+  submitLabel,
+  serverError,
+  notice,
+  onSubmit,
+  onCancel,
+  className,
+}: {
+  values: MomentDraft;
+  onChange: (next: MomentDraft) => void;
+  durationSec: number | null;
+  submitLabel: string;
+  serverError: string | null;
+  notice: React.ReactNode;
+  onSubmit: (values: MomentDraft) => void;
+  onCancel: () => void;
+  className?: string;
+}) {
+  const copy = useCopy();
+  const hintId = useId();
+  const [invalid, setInvalid] = useState<string | null>(null);
+  const { time, label } = values;
+  const error = invalid ?? serverError;
+
+  function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setInvalid(null);
+
+    const parsed = parseTimestamp(time);
+    if (!parsed.ok) {
+      setInvalid(
+        {
+          malformed: copy.episode.momentTimeMalformed,
+          overSixty: copy.episode.momentTimeOverSixty,
+          tooLong: copy.episode.momentTimeTooLong,
+          pastEnd: copy.episode.momentTimePastEnd,
+        }[parsed.errorKey!],
+      );
+      return;
+    }
+    // `parsed.seconds === null` is the blank field, which is allowed and means
+    // "a note about the whole episode". Only a real number can be past the end.
+    if (parsed.seconds !== null && durationSec && parsed.seconds > durationSec) {
+      setInvalid(copy.episode.momentTimePastEnd);
+      return;
+    }
+    if (!label.trim()) {
+      setInvalid(copy.episode.momentWhatPlaceholder);
+      return;
+    }
+    onSubmit({ time: time.trim(), label: label.trim() });
+  }
+
+  return (
+    <form
+      onSubmit={submit}
+      className={cn("mt-3 rounded-lg border border-border bg-card p-3", className)}
+    >
+      {notice}
       <div className="flex flex-wrap items-end gap-2">
         <label className="flex flex-col gap-1">
           <span className="text-[12px] text-subtle-foreground">
@@ -176,11 +258,13 @@ export function MomentComposer({
               // keypad and punctuating for them is better than widening the
               // keyboard and leaving the key two taps deep. See
               // lib/timestamp.ts maskTimestampInput.
-              onChange={(event) => setTime(maskTimestampInput(event.target.value))}
+              onChange={(event) =>
+                onChange({ time: maskTimestampInput(event.target.value), label })
+              }
               placeholder={copy.episode.momentTimePlaceholder}
               inputMode="numeric"
               autoFocus
-              aria-describedby="moment-time-hint"
+              aria-describedby={hintId}
               className="w-[124px] rounded-pill border border-border bg-background py-2 pr-3 pl-8 font-mono text-small tabular"
             />
           </span>
@@ -192,7 +276,7 @@ export function MomentComposer({
           </span>
           <input
             value={label}
-            onChange={(event) => setLabel(event.target.value)}
+            onChange={(event) => onChange({ time, label: event.target.value })}
             placeholder={copy.episode.momentWhatPlaceholder}
             maxLength={200}
             className="rounded-pill border border-border bg-background px-3 py-2 text-small"
@@ -200,22 +284,10 @@ export function MomentComposer({
         </label>
 
         <div className="flex gap-2">
-          <Button type="submit" size="sm" disabled={saving}>
-            {copy.episode.momentSave}
+          <Button type="submit" size="sm">
+            {submitLabel}
           </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              // Closes the form and KEEPS the draft. Discarding is a separate,
-              // named action on the notice - closing a form is not consent to
-              // throw away what is in it.
-              draft.acknowledge();
-              setOpen(false);
-              setError(null);
-            }}
-          >
+          <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
             {copy.episode.momentCancel}
           </Button>
         </div>
@@ -224,7 +296,7 @@ export function MomentComposer({
       {/* Always rendered, so the field never changes height when an error
           appears or clears - and so "you may leave this blank" is visible
           BEFORE someone gives up on the field, not after they submit. */}
-      <p id="moment-time-hint" className="mt-2 text-[12px] text-subtle-foreground">
+      <p id={hintId} className="mt-2 text-[12px] text-subtle-foreground">
         {copy.episode.momentTimeHint}
       </p>
       <PublicNameNotice className="mt-1" />
@@ -235,59 +307,5 @@ export function MomentComposer({
         </p>
       ) : null}
     </form>
-  );
-}
-
-/**
- * Delete control for a moment the viewer owns.
- *
- * 🔒 Ownership comes from `myMomentIds` on the authed viewer-state call, never
- * from the public moment list - that is cached, has no actor, and its `author`
- * field is a display name rather than an identity.
- */
-export function MomentOwnerControls({
-  momentId,
-  myMomentIds,
-  onDeleted,
-}: {
-  momentId: number;
-  myMomentIds: number[];
-  onDeleted: () => void | Promise<void>;
-}) {
-  const copy = useCopy();
-  const [busy, setBusy] = useState(false);
-
-  if (!myMomentIds.includes(momentId)) return null;
-
-  async function remove() {
-    setBusy(true);
-    try {
-      await viewerApi.delete(`/api/moments/${momentId}`);
-      notify.success(copy.episode.momentDeleted);
-      await onDeleted();
-    } catch {
-      notify.error(copy.errors.generic);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  // 🚨 NO "yours" CHIP. It shipped as a pill next to the delete button and the
-  // owner's read was "which is super useless - I don't know why I see it". They
-  // are right twice over: the row already names its author underneath the
-  // label, and a delete button only ever renders on a row you own, so the chip
-  // restated the one thing the control already proved.
-  return (
-    <span className="ml-auto flex shrink-0 items-center gap-1.5">
-      <button
-        type="button"
-        onClick={remove}
-        disabled={busy}
-        aria-label={copy.episode.momentDelete}
-        className="rounded-pill p-1 text-subtle-foreground outline-none hover:text-primary-text"
-      >
-        <Trash2 className="h-3.5 w-3.5" />
-      </button>
-    </span>
   );
 }

@@ -14,7 +14,6 @@
 import type { Page } from "@playwright/test";
 
 import type { Schema } from "@ccc/api-types";
-import { LEADERBOARD_KINDS } from "@/lib/api/podcast";
 import { copy } from "@/lib/copy";
 
 import { apiJson, expect, test } from "./fixtures";
@@ -84,56 +83,34 @@ async function metaContent(page: Page, selector: string): Promise<string | null>
   return tag.first().getAttribute("content");
 }
 
-test("1.1 home page renders with real data", async ({ page }) => {
+test("1.1 the site opens on the episodes list", async ({ page }) => {
+  // Owner call, 2026-12-25, replacing the hero + search landing page: "when I
+  // get in, I want to be on the episodes page".
   const response = await page.goto("/");
 
   expect(response?.status()).toBe(200);
-  // The hero H1 is three lines, the third in brand red. `toHaveText` would
-  // need the exact concatenation, so each line is asserted on its own.
-  const hero = page.getByRole("heading", { level: 1 });
-  await expect(hero).toContainText(copy.home.heroLine1);
-  await expect(hero).toContainText(copy.home.heroLine2);
-  await expect(hero).toContainText(copy.home.heroLine3);
+  expect(new URL(page.url()).pathname).toBe("/episodes");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 
-  /**
-   * 🚨 The home page is the SEARCH page (owner call, 2026-08-15). The
-   * newest-episodes grid was removed, so this no longer asserts episode cards -
-   * it asserts what the page is actually for now: a way to search, and every
-   * channel listed below it.
-   *
-   * Deliberately NOT relaxed to "some link exists". Each of the two things the
-   * page still promises is pinned separately, and the channel count is read
-   * from the API so an empty render cannot pass.
-   */
-  // Scoped to `main`: the sticky header carries a second trigger with the same
-  // accessible name, and this test is about the PAGE, not the chrome.
-  await expect(
-    page.locator("main").getByRole("button", { name: copy.search.trigger }),
-  ).toBeVisible();
-
-  const channels = await apiJson<Channel[]>(page, "/api/channels");
-  expect(channels.length, "the dev database has no channels").toBeGreaterThan(0);
-  for (const channel of channels) {
-    await expect(
-      page.locator(`main a[href="/channels/${encodeURIComponent(channel.slug)}"]`),
-    ).toHaveCount(1);
-  }
-
-  /**
-   * The top-rated rail is the one episode section left, and it renders only
-   * when the leaderboard has entries. Asserting it unconditionally would fail
-   * on a database with no ratings - which is exactly the state this one is in
-   * after `seed_demo --clear`.
-   */
-  // `LEADERBOARD_KINDS.top` is the wire slug ("top_rated"), read from the same
-  // constant the page uses so this cannot drift into a silent 404.
-  const board = await apiJson<{ items: unknown[] }>(
+  // Real rows from the API, in its order, not just "some link exists".
+  const list = await apiJson<EpisodeList>(
     page,
-    `/api/leaderboards/${LEADERBOARD_KINDS.top}?limit=5`,
+    `/api/episodes?limit=${EPISODES_PAGE_SIZE}&sort=newest`,
   );
-  if (board.items.length > 0) {
-    expect(await page.locator('main a[href^="/e/"]').count()).toBeGreaterThan(0);
+  expect(list.items.length, "the dev database has no episodes").toBeGreaterThan(0);
+  for (const episode of list.items.slice(0, 3)) {
+    await expect(page.locator(`main a[href="/e/${episode.youtube_id}"]`)).toHaveCount(1);
   }
+});
+
+test("1.1b the redirect from / is temporary, so it can be changed later", async ({
+  page,
+  baseURL,
+}) => {
+  const response = await page.request.get(`${baseURL}/`, { maxRedirects: 0 });
+  // A 308 would be remembered by every browser that ever saw it.
+  expect(response.status()).toBe(307);
+  expect(response.headers()["location"]).toBe("/episodes");
 });
 
 test("1.2 channels page lists every channel the API returns", async ({ page }) => {

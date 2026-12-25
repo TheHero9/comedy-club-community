@@ -103,6 +103,11 @@ bash apps/api/scripts/with-prod.sh <pg-host:port> https://<meili-domain> \
 grep -v "^INFO" tmp/sync-new-episodes.log | sed -n '/Writing episodes/,$p'
 ```
 
+The run also re-checks 40 older episodes that had no captions 90+ days ago (YouTube adds
+captions late). `--recheck 0` skips that, `--recheck 150` does more; new episodes always
+go first. ❌ Do not raise it far: ~1,400 were due in 2026-12 and speed is what gets this
+IP blocked, so the backlog is meant to shrink a bit per run.
+
 Omit `--add` / `--exclude` when empty. About 5-10 seconds per new episode: one serial
 yt-dlp request each, on purpose (speed is what gets this IP blocked).
 
@@ -129,7 +134,7 @@ curl -s -o /dev/null -w "%{http_code}\n" --max-time 10 https://<meili-domain>/he
 From the output, not assumptions:
 
 - **New episodes per channel**: the `N created` in each "Writing episodes" line
-- **Transcripts stored**, and the **throttled** count
+- **Transcripts stored**, the `transcripts overall` line, and the **throttled** count
 - **Held for later**: the `~` streams plus any short ones answered "Later"
 - **Checks**: all four lines must say `ok`
 - That both temporary endpoints are verified closed

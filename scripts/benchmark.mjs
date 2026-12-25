@@ -266,7 +266,7 @@ export function buildRoutes({ apiUrl, webUrl, channels, episodeId }) {
   }
 
   routes.push(
-    { id: "web:home", budgetKey: "web:home", tier: "web", label: "/", url: buildUrl(webUrl, []) },
+    // "/" redirects to /episodes, so it is measured once, as web:episodes.
     { id: "web:channels", budgetKey: "web:channels", tier: "web", label: "/channels", url: buildUrl(webUrl, ["channels"]) },
     { id: "web:episodes", budgetKey: "web:episodes", tier: "web", label: "/episodes", url: buildUrl(webUrl, ["episodes"]) },
     {

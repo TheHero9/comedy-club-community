@@ -303,8 +303,23 @@ The rule above is correct and was **over-applied into "loading files are dangero
 - 🚨 **Before believing a zero, prove the measurement can produce a non-zero.** This is the same family as `invisible-failures.spec.ts` 8.3 asserting the bug, `web:search` sampling a query matching one episode, and "never judge a backfill by its error count". A field nobody populates, a loop over an empty list and a `catch` block that never runs all pass in exactly the same way.
 - ✅ **The Railway HTTP log is a trustworthy record of writes, and can be shown to be.** It was verified here by matching `POST .../moments` entries against the `created_at` of the rows they created, to the millisecond. Query it per DEPLOYMENT (`get-logs` resolves `serviceId` to the latest one, so an older window silently returns empty), in windows small enough not to hit the 500-entry cap, and merge.
 
+### Every click answers at once (2026-12-25)
+
+> 🔬 Full write-up in [`specs/28-instant-clicks/01-every-click-answers.md`](specs/28-instant-clicks/01-every-click-answers.md).
+
+- 🚨 **A write changes the screen FIRST and saves after**, with rollback and a message on failure. Never `await` a POST before showing its result. The exception is the public score, which always comes from the server.
+- 🚨 **Re-read only after the LAST write in flight** (`writing` ref in `CastSection` / `MomentsSection`), or the answer undoes a change still on its way. Unsaved rows have a negative id and no controls.
+- 🚨 **`staleTimes.dynamic` is 30 s, so any write that a server-rendered page shows must end in `router.refresh()`.**
+- ✅ An action that has to wait uses `<Button pending>`: spinner, no second click.
+- ✅ **Search indexing runs on `podcast/services/background.py` inside gunicorn**, not in the request. Add new index work through `services/indexing.py` `_dispatch`, never with a direct `.delay()` in a router.
+- ✅ **`/` redirects (307) to `/episodes`**, the front page. `LatestWatchedRail` sits above the plain list only.
+- 🔒 `PersonPicker onCreate` is for moderators and admins only. A member's typed name stays a proposal.
+
 ### Community reads a member can change must not be cached
 
+- ⚡ **Signed-in browser reads never send `no-store`** (`browserCacheMode` in `lib/api/client.ts`): Chrome then skips its CORS preflight cache and every read costs two round trips. The API answers with `Cache-Control: private, no-store` instead (`PrivateResponsesMiddleware`). `/api/episodes/{id}/me` is read once, in `EpisodeViewerContext`; use `myMomentIds` / `myProposalIds` / `reloadOwnership` from there.
+- ⚡ **`/search` waits at most 700 ms for the transcript half** (`SPOKEN_BUDGET_MS`), then streams it in. `SearchResults` is also the Suspense fallback, so it must stay synchronous.
+- ⚡ **Clerk is asked for a member's name at most every 10 minutes** (`IDENTITY_REFRESH_SECONDS`), not on every request. Suspension is still checked on every request. Gunicorn runs 2 workers x 4 threads (`apps/api/gunicorn.conf.py`).
 - 🚨 **`LIVE_CACHE` (`no-store`), not `PUBLIC_CACHE`, for moments, cast and comments.** These sat in the 60-second fetch cache, so adding a moment and navigating back re-rendered from a response captured *before* the write: the member's own contribution was missing for up to a minute and then returned on its own, which reads as the site losing data.
 - ⚠️ `router.refresh()` does **not** invalidate the server-side fetch cache, and a write hook is impossible here - the writes go from the browser straight to Django, so Next never learns about them. Uncaching the read is the only fix.
 - The cost is one extra call per render against endpoints answering in single-digit ms. Payload is unchanged, so **the perf budgets cannot catch a mistake in this direction** - watch `medianMs`.

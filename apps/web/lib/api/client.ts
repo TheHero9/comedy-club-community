@@ -223,6 +223,27 @@ function resolveSignal(
   return signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
 }
 
+/**
+ * ⚡ A signed-in read in the browser never uses `no-store`.
+ *
+ * Chrome bypasses its CORS preflight cache for `no-store` requests, so every
+ * authenticated read paid a second round trip to the API (an `OPTIONS`) even
+ * seconds after the same URL had been cleared. Freshness is unchanged: the API
+ * answers these with `Cache-Control: private, no-store`
+ * (`PrivateResponsesMiddleware`), and with no header at all a response without
+ * a validator is not reused either.
+ *
+ * Server-side calls keep the mode they asked for: there it controls Next's
+ * shared fetch cache, which must never hold a viewer's data.
+ */
+function browserCacheMode(
+  cache: RequestCache | undefined,
+  token: string | null,
+): RequestCache | undefined {
+  const authedInBrowser = typeof window !== "undefined" && token !== null;
+  return authedInBrowser && cache === "no-store" ? undefined : cache;
+}
+
 async function readBody(response: Response): Promise<unknown> {
   const contentType = response.headers.get("content-type") ?? "";
   if (response.status === 204 || response.status === 205) return null;
@@ -338,7 +359,7 @@ export function createApiClient(clientOptions: ApiClientOptions = {}): ApiClient
           options.signal,
           options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         ),
-        cache: options.cache,
+        cache: browserCacheMode(options.cache, token),
         // `next` is ignored outside the Next.js server runtime.
         next: options.next,
       } as RequestInit);

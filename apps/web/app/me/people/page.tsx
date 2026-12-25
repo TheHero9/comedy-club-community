@@ -472,7 +472,7 @@ function PersonForm({
           />
         </label>
         <div className="flex gap-2">
-          <Button type="submit" size="sm" disabled={save.isPending}>
+          <Button type="submit" size="sm" pending={save.isPending}>
             {editing ? copy.manage.save : copy.manage.add}
           </Button>
           <Button

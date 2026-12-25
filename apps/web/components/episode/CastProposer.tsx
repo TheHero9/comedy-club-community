@@ -4,15 +4,14 @@ import { useState } from "react";
 import { Check, Clock, Plus, UserPlus, Undo2, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { notify } from "@/components/ui/toast";
 import { useCopy } from "@/components/i18n/LocaleProvider";
 import { useViewerAuth } from "@/components/auth/ViewerAuthProvider";
 import { PersonPicker } from "@/components/shared/PersonPicker";
 import { Tooltip } from "@/components/shared/Tooltip";
 import { DraftNotice } from "@/components/shared/DraftNotice";
-import { viewerApi } from "@/lib/auth";
 import { isApiError } from "@/lib/api/client";
 import { draftKey } from "@/lib/drafts";
+import { createPerson } from "@/lib/people";
 import { useDraft } from "@/lib/use-draft";
 import { cn } from "@/lib/utils";
 import type { Person, Proposal } from "@/lib/api/podcast";
@@ -22,13 +21,10 @@ interface Props {
   /** Admin-curated personas. The ONLY source of a canonical person. */
   people: Person[];
   onSignInRequired: () => void;
-  /**
-   * Re-fetch the cast. NOT `router.refresh()`: the list is cached with
-   * `revalidate: 60` and refresh does not invalidate the server fetch cache,
-   * so a suggestion would be invisible for up to a minute and read as a
-   * failed save.
-   */
-  onProposed: () => void | Promise<void>;
+  /** Moderators and admins can add someone new to the People list in place. */
+  isStaff: boolean;
+  /** Shows the names at once and saves them together. Rejects when it failed. */
+  onPropose: (items: CastItem[]) => Promise<void>;
 }
 
 /**
@@ -55,6 +51,15 @@ const ROLES = ["regular", "guest", "offcamera"] as const;
  * typed" value, and a fresh array each render would make that dependency churn.
  */
 const EMPTY_LINES: CastLine[] = [{ key: 1, slug: "", name: "", custom: false, typedName: "", role: "regular" }];
+
+/** What one line sends: a persona by slug, or a typed name. */
+export interface CastItem {
+  person_slug?: string;
+  name?: string;
+  role: string;
+  /** For the row shown while it saves. Not sent. */
+  label: string;
+}
 
 /** One line of the form: who, and in what capacity. */
 interface CastLine {
@@ -113,8 +118,9 @@ function emptyLine(key: number): CastLine {
 export function CastProposer({
   youtubeId,
   people,
+  isStaff,
   onSignInRequired,
-  onProposed,
+  onPropose,
 }: Props) {
   const copy = useCopy();
   // 🚨 `ready` is Clerk's `isLoaded`. Two batches were lost on 2026-08-20
@@ -137,6 +143,8 @@ export function CastProposer({
   const open = opened || draft.restored;
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  /** The line just added, whose picker opens by itself. */
+  const [freshKey, setFreshKey] = useState<number | null>(null);
 
   function start() {
     // `!ready` is not `!signedIn` - see MomentComposer for why conflating them
@@ -158,46 +166,44 @@ export function CastProposer({
     // restored draft arrives with keys the ref never issued, so a ref that
     // starts at 1 again would mint a duplicate key and React would hand the
     // new line the removed one's state.
-    setLines([...lines, emptyLine(nextLineKey(lines))]);
+    const key = nextLineKey(lines);
+    setLines([...lines, emptyLine(key)]);
+    setFreshKey(key);
   }
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setError(null);
 
-    const items = lines.map((line) =>
+    const items: CastItem[] = lines.map((line) =>
       line.custom
-        ? { name: line.typedName.trim(), role: line.role }
-        : { person_slug: line.slug, role: line.role },
+        ? { name: line.typedName.trim(), role: line.role, label: line.typedName.trim() }
+        : { person_slug: line.slug, role: line.role, label: line.name || line.slug },
     );
 
     // Checked here as well as on the server, because an empty line is a
     // half-finished thought rather than an error worth a round trip.
-    const incomplete = items.some(
-      (item) => !("name" in item ? item.name : item.person_slug),
-    );
-    if (incomplete) {
+    if (items.some((item) => !item.name && !item.person_slug)) {
       setError(copy.episode.castNeedsPerson);
       return;
     }
 
     setSaving(true);
+    // ⚡ Closed right away: the names are already on the page, marked as waiting.
+    // The draft stays until the save lands, so a failure reopens it untouched.
+    draft.acknowledge();
+    setOpen(false);
     try {
-      await viewerApi.post<Proposal[]>(
-        `/api/episodes/${encodeURIComponent(youtubeId)}/participants/batch`,
-        { items },
-      );
+      await onPropose(items);
       // Only a 2xx forgets the draft. The batch is all-or-nothing, so anything
       // else means the whole cast still exists nowhere but this browser.
       draft.clear();
-      setOpen(false);
-      notify.success(copy.episode.castProposed);
-      await onProposed();
     } catch (caught) {
       // 🚨 The lines stay exactly as they are. The batch is all-or-nothing, so
       // nothing was saved, and clearing the form would throw away work the
       // member still has to correct.
       setError(isApiError(caught) ? caught.userMessage : copy.errors.generic);
+      setOpen(true);
     } finally {
       setSaving(false);
     }
@@ -205,8 +211,8 @@ export function CastProposer({
 
   if (!open) {
     return (
-      <Button variant="outline" size="sm" className="mt-3" onClick={start} disabled={!ready}>
-        <UserPlus className="h-4 w-4" />
+      <Button variant="outline" size="sm" className="mt-3" onClick={start} disabled={!ready} pending={saving}>
+        {saving ? null : <UserPlus className="h-4 w-4" />}
         {signedIn ? copy.episode.castAdd : copy.episode.castSignedOut}
       </Button>
     );
@@ -227,6 +233,8 @@ export function CastProposer({
                 value={line.slug}
                 valueLabel={line.name}
                 initialPeople={people}
+                defaultOpen={line.key === freshKey}
+                onCreate={isStaff ? createPerson : undefined}
                 customActive={line.custom}
                 onSelect={(person) =>
                   patch(line.key, {
@@ -236,8 +244,13 @@ export function CastProposer({
                     typedName: "",
                   })
                 }
-                onCustom={() =>
-                  patch(line.key, { custom: true, slug: "", name: "" })
+                onCustom={(typed) =>
+                  patch(line.key, {
+                    custom: true,
+                    slug: "",
+                    name: "",
+                    typedName: typed || line.typedName,
+                  })
                 }
               />
             </span>
@@ -291,7 +304,7 @@ export function CastProposer({
         </Button>
 
         <span className="ml-auto flex gap-2">
-          <Button type="submit" size="sm" disabled={saving}>
+          <Button type="submit" size="sm">
             {copy.episode.castSubmitAll(lines.length)}
           </Button>
           <Button
@@ -387,7 +400,10 @@ export function PendingCastRow({
   myProposalIds,
   isStaff,
   people,
-  onChanged,
+  error,
+  onApprove,
+  onReject,
+  onWithdraw,
 }: {
   proposal: Proposal;
   myProposalIds: number[];
@@ -395,56 +411,22 @@ export function PendingCastRow({
   isStaff: boolean;
   /** Seed for the "approve as" picker on a typed-name proposal. */
   people: Person[];
-  onChanged: () => void | Promise<void>;
+  /** Why the last decision on this row did not go through. */
+  error: string | null;
+  onApprove: (person: { slug: string; name: string }) => void;
+  onReject: () => void;
+  onWithdraw: () => void;
 }) {
   const copy = useCopy();
-  const [busy, setBusy] = useState(false);
   const [armed, setArmed] = useState(false);
   const [slug, setSlug] = useState(proposal.person_slug ?? "");
   const [slugLabel, setSlugLabel] = useState(
     proposal.person_slug ? proposal.display_name : "",
   );
-  const [error, setError] = useState<string | null>(null);
-  const mine = myProposalIds.includes(proposal.id);
-
-  async function run(work: () => Promise<unknown>, success?: string) {
-    setBusy(true);
-    setError(null);
-    try {
-      await work();
-      if (success) notify.success(success);
-      await onChanged();
-    } catch (caught) {
-      // Inline, not a toast: the row that failed is on screen, and a toast
-      // about "a proposal" would not say which one.
-      setError(isApiError(caught) ? caught.userMessage : copy.errors.generic);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const withdraw = () =>
-    run(() => viewerApi.delete(`/api/participant-proposals/${proposal.id}`));
-
-  const approve = () =>
-    run(
-      () =>
-        viewerApi.post(
-          `/api/moderation/participant-proposals/${proposal.id}/approve`,
-          { person_slug: slug },
-        ),
-      copy.episode.castApproved,
-    );
-
-  const reject = () =>
-    run(
-      () =>
-        viewerApi.post(
-          `/api/moderation/participant-proposals/${proposal.id}/reject`,
-          {},
-        ),
-      copy.episode.castRejected,
-    );
+  // Still being saved: it has no id yet, so nobody can act on it.
+  const unsaved = proposal.id < 0;
+  const mine = !unsaved && myProposalIds.includes(proposal.id);
+  const canReview = isStaff && !unsaved;
 
   return (
     <li className="rounded-lg border border-dashed border-border px-3 py-2">
@@ -469,7 +451,7 @@ export function PendingCastRow({
           </span>
         </Tooltip>
 
-        {isStaff ? (
+        {canReview ? (
           <>
             <Tooltip label={copy.episode.castApprove} align="end">
               <Button
@@ -482,8 +464,8 @@ export function PendingCastRow({
                 // choosing who it is would 422 on the server. The picker below
                 // is where that gets fixed, and it says so there - a hint on a
                 // disabled control is a hint nobody can hover.
-                disabled={busy || !slug}
-                onClick={approve}
+                disabled={!slug}
+                onClick={() => onApprove({ slug, name: slugLabel })}
               >
                 <Check className="size-4" aria-hidden strokeWidth={2.6} />
               </Button>
@@ -495,8 +477,7 @@ export function PendingCastRow({
                 size="icon"
                 className="size-[30px]"
                 aria-label={copy.episode.castReject}
-                disabled={busy}
-                onClick={reject}
+                onClick={onReject}
               >
                 <X className="size-4" aria-hidden strokeWidth={2.6} />
               </Button>
@@ -516,11 +497,7 @@ export function PendingCastRow({
                 variant="primary"
                 size="xs"
                 autoFocus
-                disabled={busy}
-                onClick={() => {
-                  setArmed(false);
-                  void withdraw();
-                }}
+                onClick={onWithdraw}
               >
                 {copy.episode.castWithdrawConfirm}
               </Button>
@@ -543,7 +520,6 @@ export function PendingCastRow({
                 size="icon"
                 className="size-[30px]"
                 aria-label={copy.episode.castWithdraw}
-                disabled={busy}
                 onClick={() => setArmed(true)}
               >
                 <Undo2 className="size-4" aria-hidden />
@@ -556,7 +532,7 @@ export function PendingCastRow({
       {/* Only where a decision is actually needed: the member typed a name, so
           somebody has to say which persona it is. A proposal that already names
           one approves in a single click above. */}
-      {isStaff && !proposal.person_slug ? (
+      {canReview && !proposal.person_slug ? (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <span className="text-[12px] text-subtle-foreground">
             {copy.episode.castApproveAs}
@@ -568,7 +544,7 @@ export function PendingCastRow({
             value={slug}
             valueLabel={slugLabel}
             initialPeople={people}
-            disabled={busy}
+            onCreate={createPerson}
             onSelect={(person) => {
               setSlug(person.slug);
               setSlugLabel(person.name);

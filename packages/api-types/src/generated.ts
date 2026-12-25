@@ -933,7 +933,16 @@ export interface paths {
         delete: operations["podcast_api_community_delete_moment"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Edit Moment
+         * @description Fix the time or the words of your OWN moment.
+         *
+         *     🔒 Owner only, moderators included: a moderator can remove a moment (with a
+         *     reason), but never put words under somebody else's name.
+         *
+         *     The payload is the whole moment, so a missing time means "no time any more".
+         */
+        patch: operations["podcast_api_community_edit_moment"];
         trace?: never;
     };
     "/api/episodes/{youtube_id}/participants": {
@@ -4102,6 +4111,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MessageOut"];
+                };
+            };
+        };
+    };
+    podcast_api_community_edit_moment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                moment_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MomentIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MomentOut"];
                 };
             };
         };

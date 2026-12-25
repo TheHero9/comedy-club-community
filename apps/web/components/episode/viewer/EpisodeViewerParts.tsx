@@ -263,7 +263,7 @@ export function EpisodeSidebar() {
                   {formatDate(event.watched_on, copy.common.months)}
                 </span>
                 <span className="font-mono text-[11px] text-subtle-foreground">
-                  {relativeDay(event.watched_on, today)}
+                  {relativeDay(event.watched_on, today, copy.common.daysAgo)}
                 </span>
                 <Button
                   variant="quiet"

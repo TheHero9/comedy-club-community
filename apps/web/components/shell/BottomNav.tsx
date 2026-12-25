@@ -1,10 +1,11 @@
 "use client";
 
-import Link from "next/link";
+import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
-import { House, List, Search, User } from "lucide-react";
+import { List, Mic, Search, Trophy, User, type LucideIcon } from "lucide-react";
 
 import { useCopy } from "@/components/i18n/LocaleProvider";
+import { NavProgress } from "@/components/shared/NavProgress";
 import { cn } from "@/lib/utils";
 
 /**
@@ -21,10 +22,12 @@ export function BottomNav() {
   // Built per render, not at module scope: a module-level table would freeze
   // whichever dictionary loaded first and never follow a locale change.
   const items = [
-    { href: "/", label: copy.nav.home, icon: House, exact: true },
-    { href: "/episodes", label: copy.nav.episodes, icon: List, exact: false },
-    { href: "/search", label: copy.nav.search, icon: Search, exact: false },
-    { href: "/me", label: copy.nav.profile, icon: User, exact: false },
+    { href: "/episodes", label: copy.nav.episodes, icon: List },
+    { href: "/channels", label: copy.nav.channels, icon: Mic },
+    { href: "/search", label: copy.nav.search, icon: Search },
+    // Only the old home page linked here on a phone, and home is /episodes now.
+    { href: "/leaderboard", label: copy.nav.leaderboard, icon: Trophy },
+    { href: "/me", label: copy.nav.profile, icon: User },
   ];
 
   // The episode route owns the bottom of the screen.
@@ -36,32 +39,47 @@ export function BottomNav() {
       className="fixed inset-x-0 bottom-0 z-30 flex h-[66px] border-t border-border bg-card-2 md:hidden"
     >
       {items.map((item) => {
-        const active = item.exact
-          ? pathname === item.href
-          : pathname.startsWith(item.href);
-        const Icon = item.icon;
+        const active = pathname.startsWith(item.href);
         return (
           <Link
             key={item.href}
             href={item.href}
             aria-current={active ? "page" : undefined}
-            className={cn(
-              "flex flex-1 flex-col items-center justify-center gap-1 transition-colors duration-120",
-              active ? "text-primary-text" : "text-subtle-foreground",
-            )}
+            className="flex min-w-0 flex-1"
           >
-            <Icon className="size-5" aria-hidden strokeWidth={2.2} />
-            <span
-              className={cn(
-                "text-[10.5px]",
-                active ? "font-semibold" : "font-normal",
-              )}
-            >
-              {item.label}
-            </span>
+            <NavItem icon={item.icon} label={item.label} active={active} />
+            <NavProgress />
           </Link>
         );
       })}
     </nav>
+  );
+}
+
+/** Lights up on the tap itself, not when the next page has arrived. */
+function NavItem({
+  icon: Icon,
+  label,
+  active,
+}: {
+  icon: LucideIcon;
+  label: string;
+  active: boolean;
+}) {
+  const { pending } = useLinkStatus();
+  const lit = active || pending;
+
+  return (
+    <span
+      className={cn(
+        "flex min-w-0 flex-1 flex-col items-center justify-center gap-1",
+        lit ? "text-primary-text" : "text-subtle-foreground",
+      )}
+    >
+      <Icon className="size-5" aria-hidden strokeWidth={2.2} />
+      <span className={cn("max-w-full truncate text-[10.5px]", lit ? "font-semibold" : "font-normal")}>
+        {label}
+      </span>
+    </span>
   );
 }

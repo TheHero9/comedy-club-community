@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, X } from "lucide-react";
 
 import { useCopy } from "@/components/i18n/LocaleProvider";
@@ -12,6 +13,7 @@ import { notify } from "@/components/ui/toast";
 import { isApiError } from "@/lib/api/client";
 import type { Person, ProposalQueueItem } from "@/lib/api/podcast";
 import { viewerApi } from "@/lib/auth";
+import { createPerson } from "@/lib/people";
 import { formatDate } from "@/lib/format";
 
 /** How many decided proposals the history shows. It is a recent record, not an audit log. */
@@ -27,6 +29,25 @@ const HISTORY_LIMIT = 30;
  */
 const PICKER_LIMIT = 100;
 
+const QUEUE_KEY = ["manage", "proposals"];
+const HISTORY_KEY = ["manage", "proposal-history"];
+
+type ReviewAction = "approve" | "reject";
+
+interface ChosenPerson {
+  slug: string;
+  name: string;
+}
+
+/** The moderator's choice, else the persona the member already named. */
+function personFor(
+  item: ProposalQueueItem,
+  chosen: Record<number, ChosenPerson>,
+): ChosenPerson | null {
+  if (chosen[item.id]) return chosen[item.id];
+  return item.person_slug ? { slug: item.person_slug, name: item.display_name } : null;
+}
+
 /**
  * The review queue, grouped into SUBMISSIONS rather than rows.
  *
@@ -40,10 +61,16 @@ const PICKER_LIMIT = 100;
  * Grouped by episode AND proposer, not episode alone: two members suggesting
  * different casts for the same episode are two judgements, and merging them
  * would hide a disagreement behind an "approve all".
+ *
+ * ⚡ A decision leaves the queue the moment it is clicked and shows up under
+ * "recent decisions"; the write follows. It used to lock the whole card for a
+ * preflight, a POST and two re-reads, about a second per person. A write that
+ * fails puts its row back with the reason on it.
  */
 export function ProposalQueue() {
   const copy = useCopy();
   const queryClient = useQueryClient();
+  const router = useRouter();
 
   /**
    * 🚨 UNFILTERED, and separate from the roster above it. There used to be a
@@ -65,7 +92,7 @@ export function ProposalQueue() {
   const pickerPeople = people.data ?? [];
 
   const queue = useQuery({
-    queryKey: ["manage", "proposals"],
+    queryKey: QUEUE_KEY,
     queryFn: () =>
       viewerApi.get<ProposalQueueItem[]>(
         "/api/moderation/participant-proposals",
@@ -74,7 +101,7 @@ export function ProposalQueue() {
   });
 
   const history = useQuery({
-    queryKey: ["manage", "proposal-history"],
+    queryKey: HISTORY_KEY,
     queryFn: () =>
       viewerApi.get<ProposalQueueItem[]>(
         "/api/moderation/participant-proposals/reviewed",
@@ -82,14 +109,85 @@ export function ProposalQueue() {
       ),
   });
 
+  /** Who each suggestion will be approved as, where the moderator chose. */
+  const [chosen, setChosen] = useState<Record<number, ChosenPerson>>({});
+  const [errors, setErrors] = useState<Record<number, string>>({});
+  const waiting = useRef(0);
+  const chain = useRef<Promise<void>>(Promise.resolve());
+
   // 🚨 Both lists, always. An approval that vanishes from the queue and appears
   // nowhere else is exactly what the owner hit: "I click approve, it's approved
   // - and I should have some history of what was approved, but I see no history
   // at all." Invalidating only the queue would rebuild that hole.
   const refresh = () => {
-    queryClient.invalidateQueries({ queryKey: ["manage", "proposals"] });
-    queryClient.invalidateQueries({ queryKey: ["manage", "proposal-history"] });
+    queryClient.invalidateQueries({ queryKey: QUEUE_KEY });
+    queryClient.invalidateQueries({ queryKey: HISTORY_KEY });
   };
+
+  /**
+   * 🚨 One write at a time, across every card. They share a write throttle, and
+   * a burst is the shape most likely to trip it. The lists are re-read once,
+   * after the last write, so an early answer cannot bring a decided row back.
+   */
+  function review(items: ProposalQueueItem[], action: ReviewAction, note: string) {
+    const people = new Map(items.map((item) => [item.id, personFor(item, chosen)]));
+    const ids = new Set(items.map((item) => item.id));
+
+    void queryClient.cancelQueries({ queryKey: QUEUE_KEY });
+    void queryClient.cancelQueries({ queryKey: HISTORY_KEY });
+    setErrors((current) =>
+      Object.fromEntries(Object.entries(current).filter(([id]) => !ids.has(Number(id)))),
+    );
+    queryClient.setQueryData<ProposalQueueItem[]>(QUEUE_KEY, (rows = []) =>
+      rows.filter((row) => !ids.has(row.id)),
+    );
+    queryClient.setQueryData<ProposalQueueItem[]>(HISTORY_KEY, (rows = []) => [
+      ...items.map((item) => ({
+        ...item,
+        display_name: people.get(item.id)?.name || item.display_name,
+        status: action === "approve" ? "approved" : "rejected",
+        verified_at: new Date().toISOString(),
+      })),
+      ...rows,
+    ]);
+
+    waiting.current += 1;
+    chain.current = chain.current.then(async () => {
+      let failed = false;
+      for (const item of items) {
+        try {
+          await viewerApi.post(
+            `/api/moderation/participant-proposals/${item.id}/${action}`,
+            action === "approve"
+              ? { person_slug: people.get(item.id)?.slug, note }
+              : { note },
+          );
+        } catch (caught) {
+          failed = true;
+          queryClient.setQueryData<ProposalQueueItem[]>(HISTORY_KEY, (rows = []) =>
+            rows.filter((row) => row.id !== item.id),
+          );
+          queryClient.setQueryData<ProposalQueueItem[]>(QUEUE_KEY, (rows = []) =>
+            [...rows, item].sort((a, b) => b.id - a.id),
+          );
+          setErrors((current) => ({
+            ...current,
+            [item.id]: isApiError(caught) ? caught.userMessage : copy.errors.generic,
+          }));
+        }
+      }
+      // The row may be scrolled away by now, so a failure also says so on top.
+      if (failed) notify.error(copy.errors.generic);
+      else notify.success(action === "approve" ? copy.manage.approved : copy.manage.rejected);
+
+      waiting.current -= 1;
+      if (waiting.current === 0) {
+        refresh();
+        // The episode pages remembered by the router still show the old cast.
+        router.refresh();
+      }
+    });
+  }
 
   const batches = groupIntoSubmissions(queue.data ?? []);
 
@@ -108,7 +206,12 @@ export function ProposalQueue() {
               key={batch.key}
               batch={batch}
               people={pickerPeople}
-              onDone={refresh}
+              chosen={chosen}
+              errors={errors}
+              onChoose={(id, person) =>
+                setChosen((current) => ({ ...current, [id]: person }))
+              }
+              onReview={review}
             />
           ))}
         </ul>
@@ -170,73 +273,23 @@ function groupIntoSubmissions(proposals: ProposalQueueItem[]): Submission[] {
 function SubmissionCard({
   batch,
   people,
-  onDone,
+  chosen,
+  errors,
+  onChoose,
+  onReview,
 }: {
   batch: Submission;
   people: Person[];
-  onDone: () => void;
+  chosen: Record<number, ChosenPerson>;
+  errors: Record<number, string>;
+  onChoose: (id: number, person: ChosenPerson) => void;
+  onReview: (items: ProposalQueueItem[], action: ReviewAction, note: string) => void;
 }) {
   const copy = useCopy();
-
-  /**
-   * The persona chosen for each proposal, keyed by id.
-   *
-   * Pre-filled from the proposal where the member picked an existing persona;
-   * empty where they typed a name, which is precisely where a human decision is
-   * required. Held here rather than in each row so "approve all" can read every
-   * choice without lifting state twice.
-   */
-  const [slugs, setSlugs] = useState<Record<number, string>>(() =>
-    Object.fromEntries(
-      batch.items.map((item) => [item.id, item.person_slug ?? ""]),
-    ),
-  );
-  /**
-   * What each picker's trigger reads.
-   *
-   * Held beside the slug rather than looked up in `people`: the picker searches
-   * the server, so the chosen persona is routinely not in the seed page, and a
-   * lookup that misses would blank a trigger the moderator had just set.
-   */
-  const [names, setNames] = useState<Record<number, string>>(() =>
-    Object.fromEntries(
-      batch.items
-        .filter((item) => item.person_slug)
-        .map((item) => [item.id, item.display_name]),
-    ),
-  );
   const [note, setNote] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [unpicked, setUnpicked] = useState<number | null>(null);
 
-  const review = useMutation({
-    mutationFn: async ({
-      ids,
-      action,
-    }: {
-      ids: number[];
-      action: "approve" | "reject";
-    }) => {
-      // Sequential, not Promise.all. These are writes behind a shared write
-      // throttle, and a burst of five is the shape most likely to trip it -
-      // which would leave the batch half-applied with no way to tell which half.
-      for (const id of ids) {
-        await viewerApi.post(
-          `/api/moderation/participant-proposals/${id}/${action}`,
-          action === "approve" ? { person_slug: slugs[id], note } : { note },
-        );
-      }
-    },
-    onSuccess: (_data, variables) => {
-      notify.success(
-        variables.action === "approve" ? copy.manage.approved : copy.manage.rejected,
-      );
-      onDone();
-    },
-    onError: (caught) =>
-      setError(isApiError(caught) ? caught.userMessage : copy.errors.generic),
-  });
-
-  const ready = batch.items.every((item) => slugs[item.id]);
+  const ready = batch.items.every((item) => personFor(item, chosen));
 
   return (
     <li className="rounded-lg border border-border bg-card px-3 py-3">
@@ -277,12 +330,13 @@ function SubmissionCard({
                   cannot be searched. */}
               <PersonPicker
                 aria-label={copy.manage.queueApproveAs}
-                value={slugs[item.id] ?? ""}
-                valueLabel={names[item.id] ?? item.display_name}
+                value={personFor(item, chosen)?.slug ?? ""}
+                valueLabel={personFor(item, chosen)?.name ?? item.display_name}
                 initialPeople={people}
+                onCreate={createPerson}
                 onSelect={(person) => {
-                  setSlugs((current) => ({ ...current, [item.id]: person.slug }));
-                  setNames((current) => ({ ...current, [item.id]: person.name }));
+                  setUnpicked(null);
+                  onChoose(item.id, { slug: person.slug, name: person.name });
                 }}
               />
             </span>
@@ -290,16 +344,14 @@ function SubmissionCard({
             <div className="flex gap-1.5">
               <Button
                 size="sm"
-                disabled={review.isPending}
                 onClick={() => {
-                  setError(null);
-                  if (!slugs[item.id]) {
+                  if (!personFor(item, chosen)) {
                     // The API refuses this too; saying so here saves a round
                     // trip and explains WHY nothing happened.
-                    setError(copy.manage.queuePickPerson);
+                    setUnpicked(item.id);
                     return;
                   }
-                  review.mutate({ ids: [item.id], action: "approve" });
+                  onReview([item], "approve", note);
                 }}
               >
                 <Check className="h-4 w-4" />
@@ -308,16 +360,17 @@ function SubmissionCard({
               <Button
                 variant="ghost"
                 size="sm"
-                disabled={review.isPending}
-                onClick={() => {
-                  setError(null);
-                  review.mutate({ ids: [item.id], action: "reject" });
-                }}
+                onClick={() => onReview([item], "reject", note)}
               >
                 <X className="h-4 w-4" />
                 {copy.manage.queueReject}
               </Button>
             </div>
+            {unpicked === item.id || errors[item.id] ? (
+              <p role="alert" className="w-full text-[12.5px] text-primary-text">
+                {unpicked === item.id ? copy.manage.queuePickPerson : errors[item.id]}
+              </p>
+            ) : null}
           </li>
         ))}
       </ul>
@@ -343,15 +396,9 @@ function SubmissionCard({
             // 🚨 Disabled until EVERY row has a persona. A partial "approve
             // all" would apply some and 422 the rest, and the queue would then
             // show the leftovers with no sign that the others went through.
-            disabled={!ready || review.isPending}
+            disabled={!ready}
             title={ready ? undefined : copy.manage.queueApproveAllHint}
-            onClick={() => {
-              setError(null);
-              review.mutate({
-                ids: batch.items.map((item) => item.id),
-                action: "approve",
-              });
-            }}
+            onClick={() => onReview(batch.items, "approve", note)}
           >
             <Check className="h-4 w-4" />
             {copy.manage.queueApproveAll}
@@ -359,11 +406,6 @@ function SubmissionCard({
         ) : null}
       </div>
 
-      {error ? (
-        <p role="alert" className="mt-2 text-[12.5px] text-primary-text">
-          {error}
-        </p>
-      ) : null}
     </li>
   );
 }

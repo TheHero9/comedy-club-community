@@ -25,7 +25,6 @@ import { cn } from "@/lib/utils";
  * 🚨 No `revalidate`: reading the locale cookie makes this dynamic. The grid
  * and channel fetches stay cached at the fetch layer (`PUBLIC_CACHE`).
  */
-
 type ScoreKind = "public" | "elite";
 
 function scoreKind(value: string | string[] | undefined): ScoreKind {
@@ -93,6 +92,15 @@ export default async function ChannelPage({
   const query = await searchParams;
   const score = scoreKind(query.score);
 
+  // ⚡ Grid and episode list need only the slug, so they start with the channel
+  // instead of after it. The empty `.catch` only marks a failure as handled for
+  // the 404 path below; the `await` further down still throws it.
+  const contents = Promise.all([
+    getChannelGrid(slug, score),
+    listEpisodes({ channel: slug, limit: 5, sort: "newest" }),
+  ]);
+  contents.catch(() => undefined);
+
   let channel;
   try {
     channel = await getChannel(slug);
@@ -101,12 +109,7 @@ export default async function ChannelPage({
     throw error;
   }
 
-  // Grid and episode list are independent, so fetch them together rather than
-  // waterfalling one behind the other.
-  const [grid, episodes] = await Promise.all([
-    getChannelGrid(slug, score),
-    listEpisodes({ channel: slug, limit: 5, sort: "newest" }),
-  ]);
+  const [grid, episodes] = await contents;
 
   const { best, ratingsGiven, bestSeason } = gridStats(grid);
   const basePath = `/channels/${encodeURIComponent(slug)}`;

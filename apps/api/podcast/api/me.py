@@ -18,7 +18,7 @@ from ninja.errors import HttpError
 from ninja.files import UploadedFile
 
 from podcast.auth import get_auth
-from podcast.auth.backends import humanize
+from podcast.auth.backends import forget_identity_check, humanize
 from podcast.data import avatar_icons
 from podcast.models import (
     Channel,
@@ -203,6 +203,13 @@ def update_me(request, payload: ProfileIn):
         profile.save()
     except IntegrityError as exc:
         raise HttpError(409, "That handle is already taken.") from exc
+
+    # Cleared means "use my Google one again". Clerk is only asked every ten
+    # minutes, so without this the name (or photo) would stay empty until then.
+    if (payload.display_name is not None and not profile.display_name) or (
+        payload.avatar_url is not None and not profile.avatar_url
+    ):
+        forget_identity_check(profile.clerk_user_id)
     return get_me(request)
 
 

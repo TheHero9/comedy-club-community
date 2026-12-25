@@ -12,6 +12,7 @@ import re
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from ninja.security import HttpBearer
 
@@ -263,6 +264,68 @@ class DevAuth(HttpBearer):
 # ---------------------------------------------------------------------------
 
 
+# ⚡ How long one Backend API lookup is trusted before the next one. Without this,
+# EVERY signed-in request waited on a call to api.clerk.com (~140ms measured in
+# production on 2026-12-25) and held one of the few gunicorn workers meanwhile.
+# The visible trade-off: a name or photo changed in Clerk shows up here within
+# this window instead of on the next request.
+IDENTITY_REFRESH_SECONDS = 600
+
+# After a failed lookup. Short, so a Clerk outage costs one slow request a minute
+# per member rather than TIMEOUT_SECONDS on every single one.
+IDENTITY_RETRY_SECONDS = 60
+
+
+def _identity_cache_key(subject: str) -> str:
+    # 🔒 Hashed, and the value is just a marker: no name, email or photo is ever
+    # written to the cache.
+    digest = hashlib.sha256(subject.encode("utf-8")).hexdigest()
+    return f"podcast:clerk-identity-checked:{digest}"
+
+
+def _identity_checked_recently(subject: str) -> bool:
+    """May this request skip asking Clerk who the (already verified) user is?
+
+    🚨 Only when a local profile exists. A first sign-in, or an account deleted
+    and signed into again, must be provisioned from a real lookup, so the marker
+    alone is never enough. Skipping leaves every identity field empty, which
+    `provision_user` treats as "nothing new" for an existing profile.
+    """
+    try:
+        if not cache.get(_identity_cache_key(subject)):
+            return False
+    except Exception:
+        # Fail towards the lookup: a Redis outage must never block a sign-in.
+        logger.warning("Identity cache unavailable", exc_info=True)
+        return False
+    return UserProfile.objects.filter(clerk_user_id=subject).exists()
+
+
+def forget_identity_check(subject: str | None) -> None:
+    """Ask Clerk again on the member's next request.
+
+    For a member who CLEARED their name: "" means "go back to my Google name", and
+    with the marker still set that name would stay blank for ten minutes.
+    """
+    if not subject:
+        return
+    try:
+        cache.delete(_identity_cache_key(subject))
+    except Exception:
+        logger.warning("Identity cache unavailable", exc_info=True)
+
+
+def _mark_identity_checked(subject: str, *, succeeded: bool) -> None:
+    try:
+        cache.set(
+            _identity_cache_key(subject),
+            1,
+            IDENTITY_REFRESH_SECONDS if succeeded else IDENTITY_RETRY_SECONDS,
+        )
+    except Exception:
+        logger.warning("Identity cache unavailable", exc_info=True)
+
+
 class ClerkAuth(HttpBearer):
     """Verifies a Clerk-issued JWT against Clerk's JWKS.
 
@@ -316,11 +379,12 @@ class ClerkAuth(HttpBearer):
 
         # 🚨 Clerk's DEFAULT session token carries NONE of these claims, so this
         # branch is the normal path, not the exception. See clerk_api.py.
-        if not identity["display_name"]:
+        if not identity["display_name"] and not _identity_checked_recently(subject):
             fetched = clerk_api.fetch_user(subject)
             if fetched:
                 # Claims still win where they exist - they were signed.
                 identity = {key: identity[key] or fetched[key] for key in identity}
+            _mark_identity_checked(subject, succeeded=fetched is not None)
 
         user = provision_user(
             external_id=subject,

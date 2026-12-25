@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Mic } from "lucide-react";
 
 import { useCopy } from "@/components/i18n/LocaleProvider";
+import { NavProgress } from "@/components/shared/NavProgress";
 import { cn } from "@/lib/utils";
 
 /**
@@ -30,7 +31,7 @@ export function Logo({
 
   return (
     <Link
-      href="/"
+      href="/episodes"
       aria-label={copy.nav.homeLink}
       className={cn("flex shrink-0 items-center", className)}
     >
@@ -42,6 +43,7 @@ export function Logo({
       >
         <Mic className={icon} aria-hidden strokeWidth={2.2} />
       </span>
+      <NavProgress />
     </Link>
   );
 }

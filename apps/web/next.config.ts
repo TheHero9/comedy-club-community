@@ -135,6 +135,27 @@ const nextConfig: NextConfig = {
   // 🔒 No `X-Powered-By: Next.js` - it only helps someone pick an exploit.
   poweredByHeader: false,
 
+  /**
+   * People land on the episodes list (owner, 2026-12-25). Answered at the edge,
+   * before any page renders. Temporary (307) on purpose: browsers remember a
+   * permanent redirect forever, and this is a preference that can change.
+   */
+  async redirects() {
+    return [{ source: "/", destination: "/episodes", permanent: false }];
+  },
+
+  experimental: {
+    /**
+     * ⚡ A page you just left is shown again at once for 30 seconds instead of
+     * being asked for from zero, which is what made switching tabs feel slow.
+     *
+     * 🚨 So anything that WRITES something a server-rendered page shows must call
+     * `router.refresh()` after it, or the member comes back to the page from
+     * before their change. Ratings, moments and cast do.
+     */
+    staleTimes: { dynamic: 30 },
+  },
+
   async headers() {
     return [{ source: "/:path*", headers: SECURITY_HEADERS }];
   },

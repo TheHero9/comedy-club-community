@@ -801,3 +801,30 @@ describe("4.44-4.50 a write never goes out anonymous", () => {
     expect(copy.errors.signedOut).not.toBe(copy.errors.unauthorized);
   });
 });
+
+describe("cache mode of signed-in reads", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  async function sentCacheMode(token: string | null, inBrowser: boolean) {
+    const fetchMock = vi.fn<typeof fetch>(async () => Response.json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("window", inBrowser ? {} : undefined);
+    const { createApiClient } = await loadApiClient(mock.origin);
+    await createApiClient({ getToken: () => token }).get("/api/me", { cache: "no-store" });
+    return fetchMock.mock.calls[0][1]?.cache;
+  }
+
+  it("drops no-store in the browser, so the CORS preflight can be reused", async () => {
+    expect(await sentCacheMode("token", true)).toBeUndefined();
+  });
+
+  it("keeps no-store on the server, where the fetch cache is shared", async () => {
+    expect(await sentCacheMode("token", false)).toBe("no-store");
+  });
+
+  it("keeps no-store for anonymous reads", async () => {
+    expect(await sentCacheMode(null, true)).toBe("no-store");
+  });
+});

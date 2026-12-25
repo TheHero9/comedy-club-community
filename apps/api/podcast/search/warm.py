@@ -127,7 +127,7 @@ def start_keep_warm_thread() -> bool:
     (apps/api/gunicorn.conf.py), so ONLY a serving process runs it - never a
     management command, a test or `runserver`.
 
-    ⚠️ One thread per gunicorn worker, so three workers warm three times per
+    ⚠️ One thread per gunicorn worker, so two workers warm twice per
     interval. That is deliberate: each is one single-digit-millisecond count,
     and coordinating them would cost more than it saves.
     """
