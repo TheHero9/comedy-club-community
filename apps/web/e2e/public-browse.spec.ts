@@ -319,16 +319,19 @@ test("1.6 search page renders results for a Bulgarian query", async ({ page }) =
   );
   expect(response?.status()).toBe(200);
 
+  // The route streams, so the document briefly holds a second, hidden copy of
+  // the content outside <main>.
+  const main = page.getByRole("main");
   await expect(
-    page.getByText(copy.search.resultsFor(BULGARIAN_QUERY)),
+    main.getByRole("heading", { name: copy.search.resultsFor(BULGARIAN_QUERY) }),
   ).toBeVisible();
   // 🚨 The count moved OUT of the heading and into a summary line that names
   // what it counts. The heading used to carry the label-match total alone,
   // which printed "2 episodes" above eight cards on a query that also had
   // spoken matches.
   await expect(
-    page.getByText(copy.search.summaryLabelled(results.total)).or(
-      page.getByText(
+    main.getByText(copy.search.summaryLabelled(results.total)).or(
+      main.getByText(
         copy.search.summaryLabelledSplit(
           results.total_full,
           results.total - results.total_full,
@@ -336,7 +339,7 @@ test("1.6 search page renders results for a Bulgarian query", async ({ page }) =
       ),
     ),
   ).toBeVisible();
-  expect(await page.locator('main a[href^="/e/"]').count()).toBeGreaterThan(0);
+  expect(await main.locator('a[href^="/e/"]').count()).toBeGreaterThan(0);
 });
 
 test("1.7 status page renders the API health card and its dependency rows", async ({
@@ -353,8 +356,8 @@ test("1.7 status page renders the API health card and its dependency rows", asyn
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
     copy.status.title,
   );
-  await expect(page.getByText(copy.status.database)).toBeVisible();
-  await expect(page.getByText(copy.status.redis)).toBeVisible();
+  await expect(page.getByRole("list").getByText(copy.status.database)).toBeVisible();
+  await expect(page.getByRole("list").getByText(copy.status.redis)).toBeVisible();
 });
 
 test("1.8 every link in the site header resolves", async ({ page }) => {

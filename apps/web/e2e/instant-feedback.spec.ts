@@ -144,6 +144,8 @@ test("28.2 a new moment is in the list before the server answers, and can be edi
   current = { ...MOMENT, label: "Историята с влака" };
   edit.release({ status: 200, body: current });
   await expect(page.getByText(copy.episode.momentEdited)).toBeVisible();
+  // The re-read after the last write may still be in the `/me` handler above.
+  await page.unrouteAll({ behavior: "wait" });
 });
 
 test.describe("when the save fails", () => {

@@ -46,6 +46,24 @@ now re-checks 40 of them (`--recheck N`), after the new episodes, newest first.
 Also fixed: marking an episode caption-less queued a search-removal task even when there was
 nothing to remove. Run from the PC, that task carried a production id to the local broker.
 
+⚡ Each run also rewrote every already-known upload one row at a time: ~5 round trips each to
+a database in California, about 7 minutes for ~400 rows before the first new transcript.
+`_refresh_known` does it with one read and one bulk update per channel.
+
+## Measured on the live site (from Bulgaria, signed out, 2026-12-25)
+
+| Tap | Before | After |
+|---|---|---|
+| Menu page on a phone | ~850 ms | 58-75 ms (first one 302 ms) |
+| Back to the episode list | - | 35-96 ms |
+| Open an episode, desktop (preloaded on hover) | - | 33-158 ms |
+| Open an episode, phone, first time | - | 405-836 ms, feedback in 41-86 ms |
+
+"Before" is the same release without `prefetch` on the menu links.
+
+What is left is distance: the API runs in San Francisco, ~190 ms per round trip from
+Bulgaria for work that takes a few ms. Moving it to Europe is an owner decision.
+
 ## Deploy order
 
 🚨 API first, then web. The web calls `PATCH /api/moments/{id}`, which the old API lacks.

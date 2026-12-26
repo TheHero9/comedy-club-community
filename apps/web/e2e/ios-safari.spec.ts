@@ -121,12 +121,25 @@ async function firstEpisodeId(page: Page): Promise<string> {
 test("14.1 the people filters do not trigger Safari focus zoom", async ({
   page,
 }) => {
+  // The form is for moderators, and whether the local dev user is one depends on
+  // the database. The role only decides what renders, so state it here.
+  let asked = 0;
+  await page.route(/\/api\/me$/, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    asked += 1;
+    const response = await route.fetch();
+    return route.fulfill({
+      response,
+      json: { ...(await response.json()), role: "moderator" },
+    });
+  });
   await page.goto("/me/people");
   // ⚠️ This page renders a skeleton until the `me` query resolves, so reading
   // the controls straight after `goto` finds none - which the guard inside
   // `expectNoZoomingFields` correctly reports as a broken test rather than a
   // pass. Wait for the real form, never a fixed sleep.
   await expect(page.locator("input").first()).toBeVisible();
+  expect(asked).toBeGreaterThan(0);
   await expectNoZoomingFields(page, "/me/people");
 });
 
