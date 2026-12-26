@@ -9,6 +9,7 @@ The reusable half (scan, baseline, `security-check` skill) lives in the private 
 | What someone could do | Cause | Fix |
 |---|---|---|
 | Send more writes than the limit allows, by sending them in parallel. Measured live: 66 calls over 3 connections, none refused | Django-Ninja's throttle reads the history, adds to it and writes it back, so parallel calls overwrite each other | One atomic counter per window (`cache.add` + `cache.incr`) in `throttling.py`. Local, real Redis: 80 parallel calls, 60 let through |
+| Never reach the limit while signed out, by opening a new connection per call. Found by re-testing the live site after the first deploy: 75 calls, none refused | The key was the whole `X-Forwarded-For` list, which differs per connection on Railway | The key is Railway's `X-Real-IP` (IPv6 grouped by /64). Signed-in members were always counted by user id |
 | Slip a NUL byte past the guard (a 500) | The guard only read bodies that said they were JSON and were small | It reads every body, whatever the `Content-Type` or size. JSON nested too deep is a 400 |
 | Use a Clerk token made for another website | `azp` (the site a token was made for) was not checked | It must be in `CLERK_AUTHORIZED_PARTIES`, which in production defaults to `CORS_ALLOWED_ORIGINS` |
 | As a moderator, rewrite a member's comment under the member's name | `edit_comment` accepted staff | Owner only. Moderators still hide, with a reason |

@@ -20,6 +20,7 @@ Design notes:
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import math
 
@@ -97,6 +98,25 @@ class WriteThrottle(SimpleRateThrottle):
     def wait(self) -> float | None:
         """`Retry-After`: at most one whole window."""
         return float(math.ceil(self.duration)) if self.duration else None
+
+    def get_ident(self, request) -> str | None:
+        """🔒 The caller's address: Railway's `X-Real-IP`, not `X-Forwarded-For`.
+
+        Ninja uses the whole forwarded list as the key, and on Railway that list
+        differs from one connection to the next. Measured 2026-12-26: one
+        connection was refused at call 61, 75 calls on new connections never.
+        """
+        try:
+            address = ipaddress.ip_address(request.META.get("HTTP_X_REAL_IP", "").strip())
+        except ValueError:  # local dev, or no proxy in front
+            return super().get_ident(request)
+        if address.version == 6:
+            if address.ipv4_mapped:
+                return str(address.ipv4_mapped)
+            # One home connection owns a whole /64, so a single address is free
+            # to change on every request.
+            return str(ipaddress.ip_network((address, 64), strict=False))
+        return str(address)
 
     def get_cache_key(self, request) -> str | None:
         # None means "do not throttle this request" (ninja's contract).

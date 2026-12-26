@@ -3,9 +3,8 @@
 **Updated:** 2026-12-26
 **Overall:** 🚀 **LIVE AGAIN since 2026-10-30, lean** (no Celery worker or Beat, no nightly index rebuilds, AI training crawlers blocked; ~$26 to ~$15/month by the October measurements): [`specs/27-lean-production/01-cost-cuts.md`](../specs/27-lean-production/01-cost-cuts.md). Production is the master copy again: 1,883 episodes, 64,093 transcript segments. Switched off 2026-10-13 to 2026-10-30 ([`specs/10-deployment/03-switched-off.md`](../specs/10-deployment/03-switched-off.md)). Before that: 🚀 **LIVE IN PRODUCTION at https://comedycommunity.club** (2026-08-15). Web on Vercel, API + Celery + Postgres + Redis + Meilisearch on Railway, Clerk production auth, 7 channels / **1,862** episodes / 579 transcripts served (100 non-podcast clips removed 08-15). Launch smoke test 13/13. Full topology and the six deployment gotchas: [`specs/10-deployment/`](../specs/10-deployment/01-production-setup.md).
 
-> 🔒 **2026-12-26: security pass built** (atomic rate limit, token origin check, uploads judged by
-> their bytes, Next.js 16.5.3, weekly package check). Whether the API runs it: compare
-> `/api/health` with `git log`. Spec: [`specs/29-security-pass/`](../specs/29-security-pass/01-bypasses-and-fixes.md).
+> 🔒 **2026-12-26: security pass, LIVE** (web + API `a25d91f`: atomic rate limit, token origin check, uploads judged by
+> their bytes, Next.js 16.5.3, weekly package check). Spec: [`specs/29-security-pass/`](../specs/29-security-pass/01-bypasses-and-fixes.md).
 
 > 🚀 **2026-12-25: instant clicks + performance pass, LIVE** (API `282e8ad`, web `2b921ba`). Optimistic
 > writes everywhere, own moments editable, front page is `/episodes` with "Latest you

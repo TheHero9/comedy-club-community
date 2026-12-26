@@ -218,3 +218,36 @@ def test_the_stored_name_comes_from_the_content_not_the_client(upload):
     assert "evil" not in stored.name
     with stored.open("rb") as saved:
         assert saved.read() == data  # checking it did not eat the file
+
+
+@pytest.mark.parametrize(
+    "addresses",
+    [
+        ["198.51.100.7", "198.51.100.7"],
+        ["2001:db8:1:2::1", "2001:db8:1:2:ffff::9"],
+        ["198.51.100.7", "::ffff:198.51.100.7"],
+    ],
+)
+def test_a_new_connection_is_not_a_new_caller(addresses):
+    """The proxy hop in `X-Forwarded-For` changes per connection; the caller does not."""
+    keys = {
+        WriteThrottle().get_cache_key(
+            RequestFactory().post(
+                "/api/reports",
+                HTTP_X_REAL_IP=address,
+                HTTP_X_FORWARDED_FOR=f"{address}, 100.64.0.{hop}",
+            )
+        )
+        for hop, address in enumerate(addresses)
+    }
+    assert len(keys) == 1
+
+
+def test_two_callers_do_not_share_a_limit():
+    keys = {
+        WriteThrottle().get_cache_key(
+            RequestFactory().post("/api/reports", HTTP_X_REAL_IP=address)
+        )
+        for address in ("198.51.100.7", "198.51.100.8", "2001:db8:1:2::1", "2001:db8:1:3::1")
+    }
+    assert len(keys) == 4
