@@ -325,7 +325,8 @@ def test_a_cache_outage_fails_open_rather_than_freezing_all_writes(
     def _explode(self, *args, **kwargs):
         raise ConnectionError("cache is down")
 
-    monkeypatch.setattr(LocMemCache, "get", _explode)
+    for operation in ("get", "set", "add", "incr"):
+        monkeypatch.setattr(LocMemCache, operation, _explode)
 
     for _ in range(LIMIT + 2):
         response = client.put(

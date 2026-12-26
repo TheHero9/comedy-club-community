@@ -834,7 +834,11 @@ export interface paths {
         delete: operations["podcast_api_community_delete_comment"];
         options?: never;
         head?: never;
-        /** Edit Comment */
+        /**
+         * Edit Comment
+         * @description 🔒 Owner only, moderators included, like `edit_moment`: a moderator can hide
+         *     a comment (with a reason), but never put words under somebody else's name.
+         */
         patch: operations["podcast_api_community_edit_comment"];
         trace?: never;
     };

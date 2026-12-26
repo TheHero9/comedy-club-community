@@ -8,6 +8,7 @@ or a query parameter - that would let anyone act as anyone.
 from __future__ import annotations
 
 from collections import defaultdict
+from uuid import uuid4
 
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Max
@@ -37,6 +38,7 @@ from podcast.services import scoring
 from podcast.services.display_names import DisplayNameError, clean_display_name
 from podcast.services.handles import HandleError, clean_handle
 from podcast.services.links import LinkError, clean_profile_avatar_url
+from podcast.services.uploads import NotAnImageError, image_extension
 
 from .schemas import (
     AccountDeletedOut,
@@ -709,6 +711,15 @@ def upload_verification_screenshot(
         raise HttpError(413, "Screenshot must be 8MB or smaller")
     if file.content_type not in ALLOWED_SCREENSHOT_TYPES:
         raise HttpError(415, "Screenshot must be a PNG, JPEG or WebP image")
+
+    # 🔒 The type and the name are whatever the client typed. What the file IS
+    # comes from its bytes, and the stored name is ours, so a page with a script
+    # in it cannot be kept as `proof.html` for an admin to open.
+    try:
+        extension = image_extension(file)
+    except NotAnImageError as exc:
+        raise HttpError(415, "Screenshot must be a PNG, JPEG or WebP image") from exc
+    file.name = f"{uuid4().hex}{extension}"
 
     was_verified = membership.is_verified
 

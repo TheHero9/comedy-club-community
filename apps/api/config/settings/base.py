@@ -255,6 +255,9 @@ AUTH_BACKEND = env_str("AUTH_BACKEND", "dev")
 API_DOCS_ENABLED = env_bool("API_DOCS_ENABLED", True)
 
 # Clerk (wave 8). Django only VERIFIES tokens; it never issues them.
+# Origins a session token may have been minted for. Empty = not checked (dev).
+CLERK_AUTHORIZED_PARTIES = env_list("CLERK_AUTHORIZED_PARTIES", [])
+
 CLERK_SECRET_KEY = env_str("CLERK_SECRET_KEY", "")
 CLERK_JWKS_URL = env_str("CLERK_JWKS_URL", "")
 CLERK_ISSUER = env_str("CLERK_ISSUER", "")

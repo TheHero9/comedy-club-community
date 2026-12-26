@@ -115,8 +115,11 @@ def create_comment(request, youtube_id: str, payload: CommentIn):
 
 @router.patch("/comments/{comment_id}", response=CommentOut)
 def edit_comment(request, comment_id: int, payload: CommentIn):
+    """🔒 Owner only, moderators included, like `edit_moment`: a moderator can hide
+    a comment (with a reason), but never put words under somebody else's name."""
     comment = get_object_or_404(Comment.objects.select_related("user"), id=comment_id)
-    require_self_or_moderator(request.auth, comment.user_id)
+    if comment.user_id != request.auth.id:
+        raise HttpError(403, "You can only edit your own comments")
 
     body = payload.body.strip()
     if not body:

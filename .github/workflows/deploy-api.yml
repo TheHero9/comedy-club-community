@@ -53,6 +53,9 @@ concurrency:
   group: deploy-api
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
   deploy:
     name: Railway - api

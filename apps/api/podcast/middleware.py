@@ -45,18 +45,6 @@ logger = logging.getLogger("podcast")
 
 NUL = "\x00"
 
-# Only JSON bodies are inspected. Multipart is deliberately skipped: the one
-# upload in this app is the membership verification screenshot, and touching
-# `request.body` on a file upload would buffer the whole thing into memory to
-# look for a byte that a binary image is entitled to contain anyway.
-JSON_CONTENT_TYPE = "application/json"
-
-# A body larger than this is not read. Every JSON write this API accepts is a
-# few hundred bytes (a rating, a comment, a label); anything vastly larger is
-# not a payload we need to inspect to protect Postgres from.
-MAX_BODY_INSPECT_BYTES = 256 * 1024
-
-
 def _has_nul(value: object) -> bool:
     """True if a NUL hides anywhere in a decoded JSON structure.
 
@@ -84,13 +72,13 @@ class RejectNullBytesMiddleware:
         source = self._offending_source(request)
         if source is not None:
             logger.warning(
-                "Rejected request with a NUL byte in %s: %s %s",
+                "Rejected request with a NUL byte or absurd nesting in %s: %s %s",
                 source,
                 request.method,
                 request.path,
             )
             return JsonResponse(
-                {"detail": f"Invalid character (NUL) in request {source}"},
+                {"detail": f"Invalid character (NUL) or structure in request {source}"},
                 status=400,
             )
         return self.get_response(request)
@@ -109,31 +97,33 @@ class RejectNullBytesMiddleware:
             if NUL in key or any(NUL in value for value in values):
                 return "query"
 
-        if not request.content_type or not request.content_type.startswith(
-            JSON_CONTENT_TYPE
-        ):
-            return None
-
-        # 📖 `request.body` is cached by Django, so reading it here does not
-        # consume the stream - Django-Ninja re-reads the same cached bytes when
-        # it parses the payload a moment later.
+        # 🔒 Every body is inspected, whatever `Content-Type` it claims and
+        # whatever its size. Django-Ninja parses `request.body` as JSON without
+        # looking at the header, so a guard that trusted the header was skipped
+        # by sending `text/plain`, and one with a size cap by padding the JSON.
+        #
+        # 📖 `request.body` is cached by Django, so Ninja re-reads the same
+        # bytes. Django itself refuses to buffer more than
+        # DATA_UPLOAD_MAX_MEMORY_SIZE (2.5 MB) and raises before reading, so a
+        # large file upload still streams to its own parser untouched.
         try:
             body = request.body
         except Exception:
-            # Unreadable body (already streamed, connection reset). Not this
-            # middleware's failure to report - let the view handle it.
+            # Too large or unreadable. The view reports it, not this guard.
             return None
 
-        if not body or len(body) > MAX_BODY_INSPECT_BYTES:
+        if not body:
             return None
 
         try:
-            payload = json.loads(body)
-        except (ValueError, UnicodeDecodeError):
-            # Malformed JSON is Django-Ninja's 422 to return, not our 400.
+            return "body" if _has_nul(json.loads(body)) else None
+        except RecursionError:
+            # `[[[[...` thousands deep. Nobody's form sends that, and letting it
+            # through is an unhandled 500 in the JSON parser.
+            return "body"
+        except ValueError:
+            # Not JSON (a form, a file) or malformed: Django-Ninja's to answer.
             return None
-
-        return "body" if _has_nul(payload) else None
 
 
 class PrivateResponsesMiddleware:

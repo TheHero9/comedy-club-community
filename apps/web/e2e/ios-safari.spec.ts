@@ -133,6 +133,13 @@ test("14.1 the people filters do not trigger Safari focus zoom", async ({
       json: { ...(await response.json()), role: "moderator" },
     });
   });
+  // Only the browser believes that role. The API checks the real one and answers
+  // 403 to the moderator queues, as it should, so those reads are stated too.
+  await page.route(/\/api\/(moderation\/|reports)/, (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({ json: [] })
+      : route.fallback(),
+  );
   await page.goto("/me/people");
   // ⚠️ This page renders a skeleton until the `me` query resolves, so reading
   // the controls straight after `goto` finds none - which the guard inside

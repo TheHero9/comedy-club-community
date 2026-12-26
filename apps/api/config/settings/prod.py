@@ -20,6 +20,9 @@ if not ALLOWED_HOSTS:
 
 CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS")
 CORS_ALLOWED_ORIGIN_REGEXES = []
+# 🔒 The sites whose sign-ins this API accepts are exactly the sites whose
+# browsers may call it, so one list answers both.
+CLERK_AUTHORIZED_PARTIES = env_list("CLERK_AUTHORIZED_PARTIES", CORS_ALLOWED_ORIGINS)
 
 # Behind Cloudflare / a platform proxy that terminates TLS.
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

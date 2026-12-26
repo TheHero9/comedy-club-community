@@ -371,6 +371,15 @@ class ClerkAuth(HttpBearer):
             logger.info("Rejected token: %s", type(exc).__name__)
             return None
 
+        # 🔒 `azp` is the site the token was minted for. One Clerk instance signs
+        # for every origin it serves, so without this a token obtained on another
+        # subdomain would work here. A token with no `azp` (a native app) has no
+        # origin to check.
+        parties = getattr(settings, "CLERK_AUTHORIZED_PARTIES", [])
+        if parties and claims.get("azp") and claims["azp"] not in parties:
+            logger.warning("Rejected token: minted for %r", claims["azp"])
+            return None
+
         subject = claims.get("sub")
         if not subject:
             return None

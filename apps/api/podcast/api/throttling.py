@@ -21,6 +21,7 @@ Design notes:
 from __future__ import annotations
 
 import logging
+import math
 
 from django.conf import settings
 from ninja.throttling import SimpleRateThrottle
@@ -42,6 +43,9 @@ class WriteThrottle(SimpleRateThrottle):
     """
 
     scope = "write"
+    # v2: the value is a counter now. Ninja's own format holds a list, and
+    # incrementing one of those left over from before a deploy would fail.
+    cache_format = "throttle2_%(scope)s_%(ident)s"
 
     def __init__(self, rate: str | None = None):
         super().__init__(rate=rate or self._configured_rate() or DEFAULT_WRITE_RATE)
@@ -59,7 +63,7 @@ class WriteThrottle(SimpleRateThrottle):
             return True
 
         try:
-            return super().allow_request(request)
+            return self._count(request)
         except Exception:
             # ⚠️ Fail OPEN. The counters live in the cache; a Redis outage must not
             # turn the entire site read-only. Logged loudly rather than hidden.
@@ -67,6 +71,32 @@ class WriteThrottle(SimpleRateThrottle):
                 "Rate limiter unavailable, allowing the request through", exc_info=True
             )
             return True
+
+    def _count(self, request) -> bool:
+        """🔒 One ATOMIC increment per request.
+
+        Ninja's version reads a list, appends to it and writes it back, so
+        requests sent in PARALLEL overwrite each other's entry and most are never
+        counted. Measured on production 2026-12-26: 66 calls over 3 connections
+        against a 60/min limit, none refused; one after another it did refuse.
+        A script floods in parallel, so that was the case that mattered.
+        """
+        key = self.get_cache_key(request)
+        if key is None:
+            return True
+        # `add` only creates a missing key, so the window starts at the first
+        # request and `incr` keeps its expiry.
+        self.cache.add(key, 0, timeout=self.duration)
+        try:
+            count = self.cache.incr(key)
+        except ValueError:  # it expired between the two calls: a new window
+            self.cache.set(key, 1, timeout=self.duration)
+            count = 1
+        return count <= self.num_requests
+
+    def wait(self) -> float | None:
+        """`Retry-After`: at most one whole window."""
+        return float(math.ceil(self.duration)) if self.duration else None
 
     def get_cache_key(self, request) -> str | None:
         # None means "do not throttle this request" (ninja's contract).
