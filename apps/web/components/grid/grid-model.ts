@@ -96,9 +96,9 @@ export function printsScores(grid: Grid): boolean {
 /**
  * The flow grid's year blocks, NEWEST YEAR FIRST.
  *
- * 🚨 The API returns `seasons` oldest first, and that is right for the two
- * places years run along a HORIZONTAL axis - the transposed mobile table and
- * `YearSparkline` - because a time axis read right-to-left is simply wrong.
+ * 🚨 The API returns `seasons` oldest first, and that is right for the
+ * place where years run along a HORIZONTAL axis - the transposed mobile table -
+ * because a time axis read right-to-left is simply wrong.
  * The flow grid stacks years VERTICALLY, so oldest-first buried the current
  * year at the bottom of a page that is 23 wrapped lines tall on the flagship
  * channel. The owner's report (2026-08-18) was that reaching this year meant

@@ -121,24 +121,14 @@ test("1.2 channels page lists every channel the API returns", async ({ page }) =
   expect(response?.status()).toBe(200);
 
   for (const channel of channels) {
-    // Located by its own link, not by name: one channel's description mentions
-    // the other channel by name, so `hasText` matches two cards.
-    const card = page
-      .locator("main article")
-      .filter({
-        // Cyrillic slugs are percent-encoded in the rendered href, so the
-        // comparison has to encode too or every Bulgarian channel misses.
-        has: page.locator(
-          `a[href="/channels/${encodeURIComponent(channel.slug)}"]`,
-        ),
-      });
-    await expect(card, `no card for ${channel.slug}`).toHaveCount(1);
-    await expect(card).toContainText(
-      copy.channels.handleAndCount(channel.handle, channel.episode_count),
+    // Cyrillic slugs are percent-encoded in the rendered href, so the comparison
+    // has to encode too or every Bulgarian channel misses.
+    const card = page.locator(
+      `main a[href="/channels/${encodeURIComponent(channel.slug)}"]`,
     );
-    await expect(
-      card.locator(`a[href="/channels/${encodeURIComponent(channel.slug)}"]`),
-    ).toHaveCount(1);
+    await expect(card, `no row for ${channel.slug}`).toHaveCount(1);
+    await expect(card).toContainText(channel.name);
+    await expect(card).toContainText(copy.channels.episodeCount(channel.episode_count));
   }
 });
 

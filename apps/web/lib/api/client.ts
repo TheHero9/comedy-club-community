@@ -213,6 +213,9 @@ export function bearerAuthHeader(
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
+/** Long enough for a dropped connection to come back, short enough to miss. */
+const RETRY_DELAY_MS = 300;
+
 /** Combine caller `signal` with a timeout without leaking either. */
 function resolveSignal(
   signal: AbortSignal | undefined,
@@ -262,6 +265,14 @@ export type TokenProvider = () =>
   | Promise<string | null | undefined>;
 
 export interface ApiClientOptions {
+  /**
+   * Ask once more when the connection itself drops (an API restart, a blip).
+   *
+   * 🚨 Score reads are uncached, so without this one dropped connection inside a
+   * Server Component is a broken page. Reads only, and never after a timeout:
+   * that would double the wait.
+   */
+  retryDroppedReads?: boolean;
   /**
    * Called once per request. Server Components will pass a Clerk server-side
    * token getter; Client Components will pass the browser equivalent.
@@ -349,9 +360,8 @@ export function createApiClient(clientOptions: ApiClientOptions = {}): ApiClient
       ...options.headers,
     };
 
-    let response: Response;
-    try {
-      response = await fetch(url, {
+    const send = () =>
+      fetch(url, {
         method,
         headers,
         body: hasBody ? JSON.stringify(options.body) : undefined,
@@ -363,8 +373,24 @@ export function createApiClient(clientOptions: ApiClientOptions = {}): ApiClient
         // `next` is ignored outside the Next.js server runtime.
         next: options.next,
       } as RequestInit);
+
+    let response: Response;
+    try {
+      response = await send();
     } catch (error) {
-      throw toApiError(error, { method, url });
+      const failure = toApiError(error, { method, url });
+      const again =
+        clientOptions.retryDroppedReads === true &&
+        failure.kind === "network" &&
+        isSafeMethod(method);
+      if (!again) throw failure;
+
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+      try {
+        response = await send();
+      } catch (secondError) {
+        throw toApiError(secondError, { method, url });
+      }
     }
 
     let body: unknown;
@@ -415,7 +441,7 @@ export function createApiClient(clientOptions: ApiClientOptions = {}): ApiClient
  * Authenticated calls should use a client built by `createApiClient` with a
  * `getToken` provider once Wave 8 lands.
  */
-export const api = createApiClient();
+export const api = createApiClient({ retryDroppedReads: true });
 
 /**
  * Helper for endpoint modules: ties a call to a generated operationId so the

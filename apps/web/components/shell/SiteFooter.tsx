@@ -16,7 +16,6 @@ export async function SiteFooter() {
   ];
 
   const SITE_LINKS = [
-    { href: "/leaderboard", label: copy.nav.leaderboard },
     { href: "/status", label: copy.nav.status },
   ];
 

@@ -37,6 +37,22 @@ describe("reads that show a score are never served from the cache", () => {
     expect(options.next).toBeUndefined();
   });
 
+  it("survives one dropped connection, and gives up after the second", async () => {
+    const dropped = new TypeError("fetch failed");
+    const once = vi
+      .fn()
+      .mockRejectedValueOnce(dropped)
+      .mockImplementation(async () => Response.json({ items: [] }));
+    vi.stubGlobal("fetch", once);
+    await expect(listEpisodes()).resolves.toEqual({ items: [] });
+    expect(once).toHaveBeenCalledTimes(2);
+
+    const always = vi.fn().mockRejectedValue(dropped);
+    vi.stubGlobal("fetch", always);
+    await expect(listEpisodes()).rejects.toMatchObject({ kind: "network" });
+    expect(always).toHaveBeenCalledTimes(2);
+  });
+
   it("and the check can tell a cached read apart", async () => {
     const options = await optionsOf(() => listChannels());
     expect(options.cache).not.toBe("no-store");

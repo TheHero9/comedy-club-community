@@ -301,16 +301,12 @@ const en = {
 
   channels: {
     title: "Channels",
-    subtitle: (channels: number, episodes: number, rated: number) =>
-      `${channels === 1 ? "1 channel" : `${channels} channels`}, ${episodes} episodes, ${rated} rated.`,
+    subtitle: (channels: number, episodes: number) =>
+      `${channels === 1 ? "1 channel" : `${channels} channels`}, ${episodes} episodes.`,
     channelCount: (n: number) => (n === 1 ? "1 channel" : `${n} channels`),
-    viewGrid: "View the grid",
-    handleAndCount: (handle: string, episodes: number) =>
-      `${handle} / ${episodes} episodes`,
     episodeCount: (n: number) => (n === 1 ? "1 episode" : `${n} episodes`),
     subscribers: (formatted: string) => `${formatted} subscribers`,
     empty: "No channel indexed yet.",
-    sparklineYear: (year: number) => `Year ${year}`,
   },
 
   channel: {
@@ -1190,16 +1186,12 @@ const bg: Copy = {
 
   channels: {
     title: "Канали",
-    subtitle: (channels: number, episodes: number, rated: number) =>
-      `${channels === 1 ? "1 канал" : `${channels} канала`}, ${episodes} епизода, ${rated} оценени.`,
+    subtitle: (channels: number, episodes: number) =>
+      `${channels === 1 ? "1 канал" : `${channels} канала`}, ${episodes} епизода.`,
     channelCount: (n: number) => (n === 1 ? "1 канал" : `${n} канала`),
-    viewGrid: "Виж решетката",
-    handleAndCount: (handle: string, episodes: number) =>
-      `${handle} / ${episodes} епизода`,
     episodeCount: (n: number) => (n === 1 ? "1 епизод" : `${n} епизода`),
     subscribers: (formatted: string) => `${formatted} абонати`,
     empty: "Още няма индексиран канал.",
-    sparklineYear: (year: number) => `Година ${year}`,
   },
 
   channel: {

@@ -2,7 +2,7 @@
 
 import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
-import { List, Mic, Search, Trophy, User, type LucideIcon } from "lucide-react";
+import { List, Mic, Search, User, type LucideIcon } from "lucide-react";
 
 import { useCopy } from "@/components/i18n/LocaleProvider";
 import { NavProgress } from "@/components/shared/NavProgress";
@@ -27,8 +27,6 @@ export function BottomNav() {
     { href: "/channels", label: copy.nav.channels, icon: Mic },
     { href: "/episodes", label: copy.nav.episodes, icon: List },
     { href: "/search", label: copy.nav.search, icon: Search },
-    // Only the old home page linked here on a phone, and home is /episodes now.
-    { href: "/leaderboard", label: copy.nav.leaderboard, icon: Trophy },
     { href: "/me", label: copy.nav.profile, icon: User },
   ];
 

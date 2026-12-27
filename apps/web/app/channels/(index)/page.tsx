@@ -1,21 +1,14 @@
 import type { Metadata } from "next";
+import Link from "next/link";
+import { ChevronRight, Mic } from "lucide-react";
 
-import { YearSparkline } from "@/components/channel/YearSparkline";
 import { SearchTrigger } from "@/components/search/SearchTrigger";
 import { ChannelAvatar } from "@/components/shared/ChannelAvatar";
 import { EmptyState } from "@/components/shared/EmptyState";
-import { Mic } from "lucide-react";
-
+import { NavProgress } from "@/components/shared/NavProgress";
 import { Page, PageHeading } from "@/components/shell/Page";
-import { LinkButton } from "@/components/ui/button";
-import {
-  getChannelGridCached,
-  listChannels,
-  type Channel,
-  type ChannelGrid,
-} from "@/lib/api/podcast";
+import { listChannels } from "@/lib/api/podcast";
 import { getCopy } from "@/lib/locale";
-import { cn } from "@/lib/utils";
 
 export const revalidate = 60;
 
@@ -27,38 +20,26 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
+/**
+ * The search field and one plain row per channel, as on the old home page.
+ *
+ * No ratings here on purpose (owner, 2026-12-27): the cards with a bar chart per
+ * year were rejected. Scores live on the channel's own page.
+ */
 export default async function ChannelsPage() {
   const copy = await getCopy();
   const channels = await listChannels();
-
-  // One grid per channel, in parallel. The sparkline needs per-episode bands
-  // and the grid endpoint is the only thing that has them; a failed fetch
-  // degrades to a card with no sparkline rather than taking the page down.
-  const grids = await Promise.all(
-    channels.map((channel) =>
-      getChannelGridCached(channel.slug).catch(() => null),
-    ),
-  );
-
   const totalEpisodes = channels.reduce(
     (sum, channel) => sum + channel.episode_count,
     0,
   );
-  const totalRated = grids.reduce(
-    (sum, grid) => sum + (grid?.rated_count ?? 0),
-    0,
-  );
-
-  // Designed for one channel AND for eight. With one it is a single wide card,
-  // never a grid with one filled cell and a hole beside it.
-  const single = channels.length <= 1;
 
   return (
     <Page>
       <SearchTrigger className="mb-6 max-w-[560px]" />
       <PageHeading title={copy.channels.title} icon={Mic} />
       <p className="text-body mt-2.5 text-muted-foreground">
-        {copy.channels.subtitle(channels.length, totalEpisodes, totalRated)}
+        {copy.channels.subtitle(channels.length, totalEpisodes)}
       </p>
 
       {channels.length === 0 ? (
@@ -69,71 +50,36 @@ export default async function ChannelsPage() {
           body={copy.channels.empty}
         />
       ) : (
-        <div
-          className={cn(
-            "mt-5 grid gap-4",
-            single ? "grid-cols-1" : "grid-cols-1 md:grid-cols-2",
-          )}
-        >
-          {channels.map((channel, index) => (
-            <ChannelCard
+        <div className="mt-5 flex flex-col gap-2.5">
+          {channels.map((channel) => (
+            <Link
               key={channel.slug}
-              channel={channel}
-              grid={grids[index]}
-            />
+              href={`/channels/${encodeURIComponent(channel.slug)}`}
+              className="flex items-center gap-3.5 rounded-2xl border border-border bg-card p-3.5 outline-none"
+            >
+              <ChannelAvatar
+                name={channel.name}
+                avatarUrl={channel.avatar_url}
+                size="sm"
+              />
+              <div className="min-w-0 flex-1">
+                <h2 className="font-display text-base font-semibold text-foreground">
+                  {channel.name}
+                </h2>
+                <p className="mt-1 font-mono text-[12px] text-subtle-foreground tabular">
+                  {copy.channels.episodeCount(channel.episode_count)}
+                </p>
+              </div>
+              <ChevronRight
+                className="size-[18px] shrink-0 text-faint-foreground"
+                aria-hidden
+                strokeWidth={2.2}
+              />
+              <NavProgress />
+            </Link>
           ))}
         </div>
       )}
     </Page>
-  );
-}
-
-async function ChannelCard({
-  channel,
-  grid,
-}: {
-  channel: Channel;
-  grid: ChannelGrid | null;
-}) {
-  const copy = await getCopy();
-  return (
-    <article className="rounded-3xl border border-border bg-card p-[18px]">
-      <div className="flex items-start gap-3.5">
-        <ChannelAvatar
-          name={channel.name}
-          avatarUrl={channel.avatar_url}
-          size="md"
-        />
-        <div className="min-w-0 flex-1">
-          <h2 className="font-display text-[19px] font-semibold">
-            {channel.name}
-          </h2>
-          <p className="mt-1 font-mono text-[12px] text-subtle-foreground tabular">
-            {copy.channels.handleAndCount(channel.handle, channel.episode_count)}
-          </p>
-          {channel.description ? (
-            <p className="mt-2 line-clamp-3 text-[14px] leading-relaxed text-muted-foreground">
-              {channel.description}
-            </p>
-          ) : null}
-        </div>
-      </div>
-
-      {grid ? (
-        <div className="mt-4">
-          <YearSparkline grid={grid} />
-        </div>
-      ) : null}
-
-      <LinkButton
-        href={`/channels/${encodeURIComponent(channel.slug)}`}
-        variant="primary"
-        size="xl"
-        block
-        className="mt-4.5"
-      >
-        {copy.channels.viewGrid}
-      </LinkButton>
-    </article>
   );
 }

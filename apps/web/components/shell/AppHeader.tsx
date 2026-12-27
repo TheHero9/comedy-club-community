@@ -57,7 +57,8 @@ export function AppHeader() {
     { href: "/channels", label: copy.nav.channels },
     { href: "/episodes", label: copy.nav.episodes },
     { href: "/search", label: copy.nav.search },
-    { href: "/leaderboard", label: copy.nav.leaderboard },
+    // The leaderboard is hidden, not deleted: with so few ratings it is an empty
+    // page (owner, 2026-12-27). Bring it back here, in the footer and the sitemap.
   ];
 
   useEffect(() => {

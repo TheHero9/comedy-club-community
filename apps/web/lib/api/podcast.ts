@@ -5,6 +5,8 @@
  * come from @ccc/api-types, which is generated from the API's OpenAPI schema -
  * no API shape is ever hand-written.
  */
+import { cache } from "react";
+
 import type { Schema } from "@ccc/api-types";
 
 import { api, type QueryParams } from "./client";
@@ -105,18 +107,6 @@ export function getChannelGrid(slug: string, score: "public" | "elite" = "public
   });
 }
 
-/**
- * For the sparklines on /channels only. That page reads EVERY grid (260 KB for
- * the big channel) and the nav loads it ahead of the tap from every other page,
- * so live reads there would keep the API busy for a small decoration.
- */
-export function getChannelGridCached(slug: string) {
-  return api.get<ChannelGrid>(`/api/channels/${encodeURIComponent(slug)}/grid`, {
-    query: { score: "public" },
-    ...PUBLIC_CACHE,
-  });
-}
-
 /** Episodes with their scores, always current. */
 export function listEpisodes(params: QueryParams = {}) {
   return api.get<EpisodeList>("/api/episodes", { query: params, ...LIVE_CACHE });
@@ -127,12 +117,10 @@ export function listEpisodesCached(params: QueryParams = {}) {
   return api.get<EpisodeList>("/api/episodes", { query: params, ...PUBLIC_CACHE });
 }
 
-export function getEpisode(youtubeId: string) {
-  return api.get<Episode>(
-    `/api/episodes/${encodeURIComponent(youtubeId)}`,
-    LIVE_CACHE,
-  );
-}
+/** `cache` = once per page view: the page and its metadata both ask for it. */
+export const getEpisode = cache((youtubeId: string) =>
+  api.get<Episode>(`/api/episodes/${encodeURIComponent(youtubeId)}`, LIVE_CACHE),
+);
 
 export function listMoments(youtubeId: string) {
   return api.get<Moment[]>(
@@ -170,12 +158,9 @@ export function listPeople() {
   return api.get<Person[]>("/api/people", PUBLIC_CACHE);
 }
 
-export function getPerson(slug: string) {
-  return api.get<PersonDetail>(
-    `/api/people/${encodeURIComponent(slug)}`,
-    LIVE_CACHE,
-  );
-}
+export const getPerson = cache((slug: string) =>
+  api.get<PersonDetail>(`/api/people/${encodeURIComponent(slug)}`, LIVE_CACHE),
+);
 
 export function getLeaderboard(kind: string, params: QueryParams = {}) {
   return api.get<Leaderboard>(`/api/leaderboards/${encodeURIComponent(kind)}`, {

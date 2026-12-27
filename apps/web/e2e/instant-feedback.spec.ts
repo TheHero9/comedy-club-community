@@ -270,7 +270,7 @@ test("28.10 both nav bars start with Channels, and Channels opens with search", 
   const hrefs = await nav
     .getByRole("link")
     .evaluateAll((links) => links.map((link) => link.getAttribute("href")));
-  expect(hrefs.slice(0, 4)).toEqual(["/channels", "/episodes", "/search", "/leaderboard"]);
+  expect(hrefs).toEqual(["/channels", "/episodes", "/search", ...(isMobile ? ["/me"] : [])]);
   await expect(
     page.getByRole("main").getByRole("button", { name: copy.search.trigger }),
   ).toBeVisible();
