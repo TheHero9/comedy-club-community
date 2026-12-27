@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { YearSparkline } from "@/components/channel/YearSparkline";
+import { SearchTrigger } from "@/components/search/SearchTrigger";
 import { ChannelAvatar } from "@/components/shared/ChannelAvatar";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Mic } from "lucide-react";
@@ -8,7 +9,7 @@ import { Mic } from "lucide-react";
 import { Page, PageHeading } from "@/components/shell/Page";
 import { LinkButton } from "@/components/ui/button";
 import {
-  getChannelGrid,
+  getChannelGridCached,
   listChannels,
   type Channel,
   type ChannelGrid,
@@ -35,7 +36,7 @@ export default async function ChannelsPage() {
   // degrades to a card with no sparkline rather than taking the page down.
   const grids = await Promise.all(
     channels.map((channel) =>
-      getChannelGrid(channel.slug).catch(() => null),
+      getChannelGridCached(channel.slug).catch(() => null),
     ),
   );
 
@@ -54,6 +55,7 @@ export default async function ChannelsPage() {
 
   return (
     <Page>
+      <SearchTrigger className="mb-6 max-w-[560px]" />
       <PageHeading title={copy.channels.title} icon={Mic} />
       <p className="text-body mt-2.5 text-muted-foreground">
         {copy.channels.subtitle(channels.length, totalEpisodes, totalRated)}

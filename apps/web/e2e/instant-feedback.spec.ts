@@ -102,6 +102,7 @@ test("28.2 a new moment is in the list before the server answers, and can be edi
   // The re-read after the write must know the row, like the real API would.
   let current = MOMENT;
   let saved = false;
+  let ownershipReads = 0;
   await page.route(/\/api\/episodes\/[^/]+\/moments$/, (route) =>
     route.request().method() === "GET" && saved
       ? route.fulfill({ status: 200, headers: CORS, json: [current] })
@@ -110,10 +111,11 @@ test("28.2 a new moment is in the list before the server answers, and can be edi
   await page.route(/\/api\/episodes\/[^/]+\/me$/, async (route) => {
     if (route.request().method() !== "GET" || !saved) return route.fallback();
     const response = await route.fetch();
-    return route.fulfill({
+    await route.fulfill({
       response,
       json: { ...(await response.json()), my_moment_ids: [MOMENT.id] },
     });
+    ownershipReads += 1;
   });
   const add = await holdWrite(page, /\/api\/episodes\/[^/]+\/moments$/, "POST");
   const edit = await holdWrite(page, /\/api\/moments\/990001$/, "PATCH");
@@ -144,7 +146,9 @@ test("28.2 a new moment is in the list before the server answers, and can be edi
   current = { ...MOMENT, label: "Историята с влака" };
   edit.release({ status: 200, body: current });
   await expect(page.getByText(copy.episode.momentEdited)).toBeVisible();
-  // The re-read after the last write may still be in the `/me` handler above.
+  // One re-read per write. Removing the routes under the second one answers it
+  // twice ("Route is already handled"), so it has to finish first.
+  await expect.poll(() => ownershipReads).toBeGreaterThanOrEqual(2);
   await page.unrouteAll({ behavior: "wait" });
 });
 
@@ -208,4 +212,66 @@ test("28.5 an episode you opened is one tap away from the front page", async ({ 
   await page.goto("/episodes?sort=oldest");
   await expect(page.locator('main a[href^="/e/"]').first()).toBeVisible();
   await expect(rail).toHaveCount(0);
+});
+
+test("28.9 the latest row carries my rating and survives Load more", async ({ page }) => {
+  const list = await apiJson<{
+    items: { youtube_id: string; title: string; channel_name: string }[];
+    meta: { has_more: boolean };
+  }>(page, "/api/episodes?limit=9&sort=newest");
+  const [rated, unrated] = list.items;
+  expect(unrated, "two episodes are needed").toBeTruthy();
+  expect(list.meta.has_more, "nothing to load more of").toBe(true);
+
+  let asked = 0;
+  await page.route(/\/api\/me\/scores$/, (route) => {
+    if (route.request().method() === "OPTIONS") {
+      return route.fulfill({ status: 204, headers: CORS });
+    }
+    asked += 1;
+    return route.fulfill({
+      headers: CORS,
+      json: { scores: { [rated!.youtube_id]: 8 } },
+    });
+  });
+  await page.addInitScript(
+    (items) =>
+      window.localStorage.setItem("podcast-index.recent-episodes", JSON.stringify(items)),
+    [rated!, unrated!].map((item) => ({
+      youtubeId: item.youtube_id,
+      title: item.title,
+      channelName: item.channel_name,
+      openedAt: Date.now(),
+    })),
+  );
+
+  await page.goto("/episodes");
+  const row = page.getByTestId("latest-watched");
+  const card = (id: string) => row.locator(`a[href="/e/${id}"]`);
+  await expect(card(rated!.youtube_id).getByTestId("my-score")).toContainText("8");
+  await expect(card(unrated!.youtube_id)).toBeVisible();
+  await expect(card(unrated!.youtube_id).getByTestId("my-score")).toHaveCount(0);
+  expect(asked).toBeGreaterThan(0);
+
+  await page.getByRole("link", { name: copy.browse.loadMore }).click();
+  await page.waitForURL(/limit=18/);
+  await expect(page.locator("main .grid a[href^='/e/']")).toHaveCount(18);
+  await expect(card(rated!.youtube_id).getByTestId("my-score")).toContainText("8");
+});
+
+test("28.10 both nav bars start with Channels, and Channels opens with search", async ({
+  page,
+  isMobile,
+}) => {
+  await page.goto("/channels");
+  const nav = page.getByRole("navigation", {
+    name: isMobile ? copy.nav.primaryNav : copy.nav.sectionNav,
+  });
+  const hrefs = await nav
+    .getByRole("link")
+    .evaluateAll((links) => links.map((link) => link.getAttribute("href")));
+  expect(hrefs.slice(0, 4)).toEqual(["/channels", "/episodes", "/search", "/leaderboard"]);
+  await expect(
+    page.getByRole("main").getByRole("button", { name: copy.search.trigger }),
+  ).toBeVisible();
 });

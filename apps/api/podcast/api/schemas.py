@@ -254,6 +254,12 @@ class WatchedListOut(Schema):
     meta: PaginatedMeta
 
 
+class MyScoresOut(Schema):
+    """🔒 The viewer's own ratings: YouTube id -> score (1-10)."""
+
+    scores: dict[str, int]
+
+
 class FavoriteOut(Schema):
     episode_id: int
     is_favorite: bool

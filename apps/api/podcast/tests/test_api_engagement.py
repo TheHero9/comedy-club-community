@@ -308,3 +308,22 @@ def test_watch_history_dates_are_scoped_to_the_actor(
 
     assert body["items"][0]["watched_on"] == ["2026-01-10"]
     assert body["items"][0]["watch_count"] == 1
+
+
+def test_my_scores_are_the_actors_own(client, episode, alice, bob, as_alice, as_bob):
+    """🔒 Alice sees the score SHE gave, never Bob's and never the average."""
+    for score, headers in ((9, as_alice), (3, as_bob)):
+        client.put(
+            f"{BASE}/episodes/{episode.youtube_id}/rating",
+            data={"score": score},
+            content_type="application/json",
+            **headers,
+        )
+
+    body = client.get(f"{BASE}/me/scores", **as_alice).json()
+
+    assert body == {"scores": {episode.youtube_id: 9}}
+
+
+def test_my_scores_need_a_signed_in_member(client):
+    assert client.get(f"{BASE}/me/scores").status_code == 401

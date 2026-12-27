@@ -51,6 +51,7 @@ from .schemas import (
     MeOut,
     MessageOut,
     ModerationDecisionOut,
+    MyScoresOut,
     PersonalTagIn,
     PersonalTagOut,
     ProfileIn,
@@ -562,6 +563,21 @@ def list_watched(request, limit: int = Query(24, ge=1, le=100), offset: int = Qu
             for e in page
         ],
         "meta": paginated_meta(total, limit, offset),
+    }
+
+
+@router.get("/me/scores", response=MyScoresOut)
+def list_my_scores(request):
+    """Every score the viewer gave, as one small map, so any list of episodes can
+    show "yours" without asking once per episode. Bounded by the catalogue: one
+    rating per member per episode.
+    """
+    return {
+        "scores": dict(
+            Rating.objects.filter(user=request.auth).values_list(
+                "episode__youtube_id", "score"
+            )
+        )
     }
 
 

@@ -56,6 +56,7 @@ export function AppHeader() {
   const topNav = [
     { href: "/channels", label: copy.nav.channels },
     { href: "/episodes", label: copy.nav.episodes },
+    { href: "/search", label: copy.nav.search },
     { href: "/leaderboard", label: copy.nav.leaderboard },
   ];
 
@@ -102,11 +103,9 @@ export function AppHeader() {
         </nav>
 
         {/* 🚨 The header search field and the mobile search button are both
-            gone (owner call, 2026-08-15): search was reachable from three
-            places at once - here, the home page hero, and /search - and the
-            header copy was the one nobody used. `/search` is still in the
-            bottom nav on mobile and the footer on desktop, and the home page
-            IS the search page, so nothing became unreachable. */}
+            gone (owner call, 2026-08-15). Search is a plain entry in both nav
+            bars, and the big field sits on top of /channels, where the old
+            home page had it (owner, 2026-12-27). */}
         <span className="flex-1" />
 
         <div className="ml-auto flex items-center gap-2">

@@ -34,6 +34,7 @@ export type WatchSummary = Schema<"WatchSummaryOut">;
 export type WatchCalendar = Schema<"WatchCalendarOut">;
 export type WatchedEpisode = Schema<"WatchedEpisodeOut">;
 export type WatchedList = Schema<"WatchedListOut">;
+export type MyScores = Schema<"MyScoresOut">;
 export type RatingResult = Schema<"RatingOut">;
 export type FavoriteResult = Schema<"FavoriteOut">;
 export type EpisodeCast = Schema<"EpisodeCastOut">;
@@ -46,13 +47,20 @@ export type PersonBrief = Schema<"PersonBriefOut">;
 export type AdminUser = Schema<"UserAdminOut">;
 
 /**
- * Public content changes at most once a day (the ingestion sync), so a short
- * revalidate keeps pages fast without serving stale ratings for long.
+ * For reads that carry NO score: channels, topics, people, counts, the sitemap.
+ *
+ * 🚨 60 seconds is when a copy becomes stale, NOT when it stops being served.
+ * Next hands the old copy to the next visitor, however many days old it is, and
+ * only then fetches a new one. So nothing a member can change may use this.
  */
 const PUBLIC_CACHE = { next: { revalidate: 60 } } as const;
 
 /**
- * Reads a member can CHANGE FROM THE PAGE THEY ARE LOOKING AT.
+ * Reads a member can CHANGE: moments, cast, comments, and every SCORE.
+ *
+ * 🚨 Scores joined on 2026-12-27. "Load more" asks for `limit=18`, `27`, `36`...
+ * and each one is its own cache entry with its own age, so ratings (and once the
+ * 12 newest episodes) vanished and came back from one click to the next.
  *
  * 🚨 These must not sit in the fetch cache, and the reason is a bug report, not
  * a preference. 2026-08-16: "I'm pretty sure I added something - why is it
@@ -93,18 +101,36 @@ export function getChannel(slug: string) {
 export function getChannelGrid(slug: string, score: "public" | "elite" = "public") {
   return api.get<ChannelGrid>(`/api/channels/${encodeURIComponent(slug)}/grid`, {
     query: { score },
+    ...LIVE_CACHE,
+  });
+}
+
+/**
+ * For the sparklines on /channels only. That page reads EVERY grid (260 KB for
+ * the big channel) and the nav loads it ahead of the tap from every other page,
+ * so live reads there would keep the API busy for a small decoration.
+ */
+export function getChannelGridCached(slug: string) {
+  return api.get<ChannelGrid>(`/api/channels/${encodeURIComponent(slug)}/grid`, {
+    query: { score: "public" },
     ...PUBLIC_CACHE,
   });
 }
 
+/** Episodes with their scores, always current. */
 export function listEpisodes(params: QueryParams = {}) {
+  return api.get<EpisodeList>("/api/episodes", { query: params, ...LIVE_CACHE });
+}
+
+/** The same list from the cache: for totals, the sitemap and "similar" picks. */
+export function listEpisodesCached(params: QueryParams = {}) {
   return api.get<EpisodeList>("/api/episodes", { query: params, ...PUBLIC_CACHE });
 }
 
 export function getEpisode(youtubeId: string) {
   return api.get<Episode>(
     `/api/episodes/${encodeURIComponent(youtubeId)}`,
-    PUBLIC_CACHE,
+    LIVE_CACHE,
   );
 }
 
@@ -147,14 +173,14 @@ export function listPeople() {
 export function getPerson(slug: string) {
   return api.get<PersonDetail>(
     `/api/people/${encodeURIComponent(slug)}`,
-    PUBLIC_CACHE,
+    LIVE_CACHE,
   );
 }
 
 export function getLeaderboard(kind: string, params: QueryParams = {}) {
   return api.get<Leaderboard>(`/api/leaderboards/${encodeURIComponent(kind)}`, {
     query: params,
-    ...PUBLIC_CACHE,
+    ...LIVE_CACHE,
   });
 }
 

@@ -40,7 +40,7 @@ import {
   getEpisode,
   listCast,
   listComments,
-  listEpisodes,
+  listEpisodesCached,
   listMoments,
   listPeople,
   type Episode,
@@ -117,7 +117,7 @@ async function loadSimilar(episode: Episode): Promise<{
     episode.participants.find((person) => person.role !== REGULAR_ROLE);
 
   if (topic) {
-    const list = await listEpisodes({ topic: topic.slug, limit: SIMILAR_LIMIT + 1 });
+    const list = await listEpisodesCached({ topic: topic.slug, limit: SIMILAR_LIMIT + 1 });
     const items = list.items
       .filter((item) => item.youtube_id !== episode.youtube_id)
       .slice(0, SIMILAR_LIMIT)
@@ -131,7 +131,7 @@ async function loadSimilar(episode: Episode): Promise<{
   }
 
   if (guest) {
-    const list = await listEpisodes({ person: guest.slug, limit: SIMILAR_LIMIT + 1 });
+    const list = await listEpisodesCached({ person: guest.slug, limit: SIMILAR_LIMIT + 1 });
     const items = list.items
       .filter((item) => item.youtube_id !== episode.youtube_id)
       .slice(0, SIMILAR_LIMIT)
@@ -144,7 +144,7 @@ async function loadSimilar(episode: Episode): Promise<{
     }
   }
 
-  const list = await listEpisodes({
+  const list = await listEpisodesCached({
     channel: episode.channel_slug,
     limit: SIMILAR_LIMIT + 1,
   });

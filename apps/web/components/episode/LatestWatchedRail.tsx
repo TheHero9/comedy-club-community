@@ -3,19 +3,21 @@
 import { useMemo } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { History } from "lucide-react";
+import { History, Star } from "lucide-react";
 
 import { useViewerAuth } from "@/components/auth/ViewerAuthProvider";
 import { useCopy } from "@/components/i18n/LocaleProvider";
 import { NavProgress } from "@/components/shared/NavProgress";
 import { Thumbnail } from "@/components/shared/Thumbnail";
 import { SectionHeading } from "@/components/shell/Page";
-import type { WatchedList } from "@/lib/api/podcast";
+import type { MyScores, WatchedList } from "@/lib/api/podcast";
 import { viewerApi } from "@/lib/auth";
 import { relativeDay, thumbnailUrl, toIsoDay } from "@/lib/format";
 import { mergeLatest } from "@/lib/latest-episodes";
 import { readRecentEpisodes } from "@/lib/recent-episodes";
+import { bandForScore, bandStyle } from "@/lib/score-bands";
 import { useHydrated } from "@/lib/use-hydrated";
+import { cn } from "@/lib/utils";
 
 const RAIL_LENGTH = 12;
 
@@ -50,6 +52,18 @@ export function LatestWatchedRail() {
         cache: "no-store",
       }),
   });
+
+  // Every score this member gave, because the row also holds episodes that were
+  // only opened. Additive: if it fails, the row simply has no scores on it.
+  const scores = useQuery({
+    queryKey: ["me", "scores"],
+    enabled: signedIn,
+    retry: false,
+    staleTime: 0,
+    queryFn: ({ signal }) =>
+      viewerApi.get<MyScores>("/api/me/scores", { signal, cache: "no-store" }),
+  });
+  const myScores = signedIn ? scores.data?.scores : undefined;
 
   const items = mergeLatest(
     opened,
@@ -87,7 +101,9 @@ export function LatestWatchedRail() {
               src={thumbnailUrl(item.youtubeId)}
               sizes="168px"
               className="rounded-lg"
-            />
+            >
+              <MyScore score={myScores?.[item.youtubeId]} />
+            </Thumbnail>
             <p className="mt-2 line-clamp-2 text-[13px] leading-snug font-semibold text-foreground">
               {item.title}
             </p>
@@ -97,5 +113,29 @@ export function LatestWatchedRail() {
         ))}
       </div>
     </section>
+  );
+}
+
+/**
+ * The member's OWN rating. The star and the whole number set it apart from the
+ * community average, which sits in the same corner of every other card.
+ */
+function MyScore({ score }: { score: number | undefined }) {
+  const copy = useCopy();
+  if (score === undefined) return null;
+
+  return (
+    <span
+      data-testid="my-score"
+      title={copy.browse.latestMyScore(score)}
+      className={cn(
+        "absolute top-1.5 left-1.5 inline-flex h-[23px] items-center gap-1 rounded-[6px] px-[7px] font-mono text-[12px] font-bold tabular",
+        bandStyle(bandForScore(score)).cell,
+      )}
+    >
+      <Star className="size-3 fill-current" aria-hidden />
+      <span aria-hidden>{score}</span>
+      <span className="sr-only">{copy.browse.latestMyScore(score)}</span>
+    </span>
   );
 }

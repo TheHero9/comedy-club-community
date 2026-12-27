@@ -22,8 +22,10 @@ export function BottomNav() {
   // Built per render, not at module scope: a module-level table would freeze
   // whichever dictionary loaded first and never follow a locale change.
   const items = [
-    { href: "/episodes", label: copy.nav.episodes, icon: List },
+    // Channels first, on both bars (owner, 2026-12-27). `AppHeader` lists the
+    // same places in the same order.
     { href: "/channels", label: copy.nav.channels, icon: Mic },
+    { href: "/episodes", label: copy.nav.episodes, icon: List },
     { href: "/search", label: copy.nav.search, icon: Search },
     // Only the old home page linked here on a phone, and home is /episodes now.
     { href: "/leaderboard", label: copy.nav.leaderboard, icon: Trophy },

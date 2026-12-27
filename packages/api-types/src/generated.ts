@@ -601,6 +601,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/scores": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List My Scores
+         * @description Every score the viewer gave, as one small map, so any list of episodes can
+         *     show "yours" without asking once per episode. Bounded by the catalogue: one
+         *     rating per member per episode.
+         */
+        get: operations["podcast_api_me_list_my_scores"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/ratings": {
         parameters: {
             query?: never;
@@ -2390,6 +2412,16 @@ export interface components {
             meta: components["schemas"]["PaginatedMeta"];
         };
         /**
+         * MyScoresOut
+         * @description 🔒 The viewer's own ratings: YouTube id -> score (1-10).
+         */
+        MyScoresOut: {
+            /** Scores */
+            scores: {
+                [key: string]: number;
+            };
+        };
+        /**
          * PersonalTagOut
          * @description 🔒 Private to the owning user. Never returned on a public endpoint.
          */
@@ -3604,6 +3636,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WatchedListOut"];
+                };
+            };
+        };
+    };
+    podcast_api_me_list_my_scores: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyScoresOut"];
                 };
             };
         };

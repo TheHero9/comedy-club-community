@@ -1,6 +1,6 @@
 import type { MetadataRoute } from "next";
 
-import { listChannels, listEpisodes } from "@/lib/api/podcast";
+import { listChannels, listEpisodesCached } from "@/lib/api/podcast";
 import { absoluteUrl } from "@/lib/site";
 
 /**
@@ -81,7 +81,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   const [channels, firstPage] = await Promise.all([
     listChannels(),
-    listEpisodes({ limit: API_MAX_LIMIT, offset: 0, sort: "newest" }),
+    listEpisodesCached({ limit: API_MAX_LIMIT, offset: 0, sort: "newest" }),
   ]);
 
   const channelRoutes: MetadataRoute.Sitemap = channels.map((channel) => ({
@@ -98,7 +98,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   const laterPages = await Promise.all(
     Array.from({ length: remainingPages }, (_, index) =>
-      listEpisodes({
+      listEpisodesCached({
         limit: API_MAX_LIMIT,
         offset: (index + 1) * API_MAX_LIMIT,
         sort: "newest",

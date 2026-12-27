@@ -4,6 +4,7 @@ import type { Metadata } from "next";
 import {
   isAtLimitCeiling,
   DEFAULT_SORT,
+  isDefault,
   kindOptions,
   PAGE_SIZE,
   readFilters,
@@ -21,14 +22,19 @@ import { LayoutList } from "lucide-react";
 
 import { Page, PageHeading } from "@/components/shell/Page";
 import { buttonVariants } from "@/components/ui/button";
-import { listChannels, listEpisodes, listPeople } from "@/lib/api/podcast";
+import {
+  listChannels,
+  listEpisodes,
+  listEpisodesCached,
+  listPeople,
+} from "@/lib/api/podcast";
 import { getCopy } from "@/lib/locale";
 import { cn } from "@/lib/utils";
 
 /**
- * 🚨 No `revalidate`: reading the locale cookie makes this dynamic. The API
- * round trips stay cached at the fetch layer (`PUBLIC_CACHE`), so what moved is
- * the HTML render, not the data.
+ * 🚨 No `revalidate`: reading the locale cookie makes this dynamic. The
+ * episode list is read live too (scores change); channels, people and counts
+ * stay cached at the fetch layer.
  */
 export async function generateMetadata({
   searchParams,
@@ -57,7 +63,7 @@ export default async function EpisodesPage({
     Promise.all(
       kindOptions(copy).map(async (option) => ({
         ...option,
-        count: (await listEpisodes({ kind: option.value, limit: 1 })).meta.total,
+        count: (await listEpisodesCached({ kind: option.value, limit: 1 })).meta.total,
       })),
     ),
   ]);
@@ -124,9 +130,10 @@ export default async function EpisodesPage({
    */
   const channelAvatars = new Map(channels.map((c) => [c.id, c.avatar_url]));
 
-  // The way back to what you were watching, on the plain front page only: once
-  // someone filters, they are looking for something else.
-  const showLatest = Object.keys(query).length === 0;
+  // The way back to what you were watching, until someone filters: then they are
+  // looking for something else. "Load more" also writes to the URL and is NOT a
+  // filter, so this asks about the filters, never about the query string.
+  const showLatest = isDefault(filters);
 
   const shown = episodes.items.length;
   const total = episodes.meta.total;
